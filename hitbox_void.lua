@@ -15,6 +15,8 @@ local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 
+local CF_RETORNO_FIXO = CFrame.new(120.32, 4.25, -51.51) * CFrame.fromEulerAnglesYXZ(0, math.rad(147), 0)
+
 local GrabRemote = (function()
 	local ok, rem = pcall(function()
 		local pkgs = ReplicatedStorage:WaitForChild("Packages", 5)
@@ -83,20 +85,20 @@ local CFG = {
 	HIT_TRANS = 0.965,
 	COR_HIT = Color3.fromRGB(220, 55, 55),
 
-	-- TEMA ROXO NEXUS & PRETO EQUILIBRADO
-	ROXO = Color3.fromRGB(132, 62, 214),
-	ROXO_NEXUS = Color3.fromRGB(145, 72, 232),
-	ROXO_SUAVE = Color3.fromRGB(218, 192, 248),
-	CINZA = Color3.fromRGB(25, 25, 34),
-	FUNDO_PAINEL = Color3.fromRGB(11, 11, 16),
-	FUNDO_CARD = Color3.fromRGB(18, 18, 26),
-	FUNDO_TOPO = Color3.fromRGB(19, 15, 28),
-	ROXO_ON = Color3.fromRGB(126, 52, 218),
+	ROXO = Color3.fromRGB(116, 46, 232),
+	ROXO_NEXUS = Color3.fromRGB(152, 98, 255),
+	ROXO_SUAVE = Color3.fromRGB(224, 204, 255),
+	CINZA = Color3.fromRGB(22, 18, 36),
+	FUNDO_PAINEL = Color3.fromRGB(6, 5, 11),
+	FUNDO_CARD = Color3.fromRGB(14, 11, 24),
+	FUNDO_TOPO = Color3.fromRGB(16, 10, 28),
+	FUNDO_RODAPE = Color3.fromRGB(12, 8, 20),
+	ROXO_ON = Color3.fromRGB(112, 38, 224),
 
-	PAINEL_W = 354,
-	PAINEL_H = 626,
-	POS_PAINEL = UDim2.new(1, -372, 1, -640),
-	ESP_MAX_DIST = 9999,
+	PAINEL_W = 426,
+	PAINEL_H = 656,
+	POS_PAINEL = UDim2.new(1, -444, 1, -670),
+	ESP_MAX_DIST = 350,
 }
 
 if getgenv then
@@ -111,6 +113,9 @@ local S = {
 	backCostas = false,
 	grabAssist = true,
 	spamGrab = false,
+	voidGrab = true,
+	antiVoid = true,
+	voidBgAnim = true,
 	grabDist = math.clamp(math.floor((CFG.DIST_GRAB_ASSIST or 70) + 0.5), 1, 100),
 	grabPullDist = math.clamp(math.floor((CFG.GRAB_PUXAR_DIST or 28) + 0.5), 1, 100),
 	antiRag = EH_HIGHSCHOOL_RP and true or false,
@@ -166,7 +171,10 @@ local origRoot, ultEstRoot, marcPlr, animConns, espObjs = {}, {}, {}, {}, {}
 local tEsp, tToggleKa, pulsoAte, yawAntes, yawPulso, posMorte, mortaVida, snapGraf, ignHit = 0, 0, 0, nil, nil, nil, false, nil, false
 local spamToken = 0
 local spamFrameConn = nil
+local reverseVoidAtivoFlag = false
+local ultimoUsoGrabProprio = 0
 local UI = {}
+local voidAnimUpdater = nil
 
 local parentGui = (function()
 	local ok, res = pcall(function()
@@ -956,7 +964,7 @@ local function aplAntiRag()
 end
 
 local function aplAntiGrab()
-	if not S.antiGrab or S.inv then return end
+	if not S.antiGrab or S.inv or reverseVoidAtivoFlag then return end
 	local _, r, h = getCR(LocalPlayer)
 	if not h then return end
 	pcall(function()
@@ -1159,9 +1167,6 @@ local function getPvpAlvo(mr)
 	return ra, S.alvoPvp, (dist <= (raioHitReg() + mEx) and dist > 0.1)
 end
 
--- ==========================================
--- GRAB ASSIST (TECLA G) + SPAM GRAB (MOTOR ROLEX INTEGRADO)
--- ==========================================
 local function escolherAlvoGrab(mr, rMax, candPreferido)
 	local refPos = (S.inv and S.posInv) or mr.Position
 
@@ -1328,6 +1333,282 @@ local function setSpamGrab(on)
 	end
 end
 
+local setReverseVoid
+local dispararReverseVoid
+do
+	local CFG_REV = {
+		ATIVADO_POR_PADRAO = true,
+		TECLA_TOGGLE = Enum.KeyCode.H,
+		TECLA_TESTE_MANUAL = Enum.KeyCode.G,
+		COOLDOWN = 0.25,
+		TEMPO_NO_VOID = 0.08,
+		Y_VOID = -260,
+		MARGEM_DESTROY = 80,
+	}
+
+	local reverseAtivo = CFG_REV.ATIVADO_POR_PADRAO
+	local executando = false
+	local ultimoDisparo = 0
+
+	local function getCharRootHum(plr)
+		local ch = plr and plr.Character
+		if not ch then return nil, nil, nil end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health <= 0 then return ch, nil, hum end
+		local root = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
+		return ch, root, hum
+	end
+
+	local function limparVelocidade(root)
+		if not root or not root.Parent then return end
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.RotVelocity = Vector3.zero
+		end)
+	end
+
+	local function calcularPosVoid(posAtual)
+		local limite = workspace.FallenPartsDestroyHeight
+		local yAlvo = CFG_REV.Y_VOID
+		if typeof(limite) == "number" and limite > -50000 then
+			local minSeguro = limite + CFG_REV.MARGEM_DESTROY
+			if yAlvo < minSeguro then
+				yAlvo = math.min(posAtual.Y - 40, minSeguro)
+			end
+		end
+		if yAlvo > (posAtual.Y - 120) then
+			yAlvo = posAtual.Y - 120
+		end
+		return Vector3.new(posAtual.X, yAlvo, posAtual.Z)
+	end
+
+	local function pertenceAOutroPlayer(parte, meuCh)
+		if not parte or not parte.Parent or parte:IsDescendantOf(meuCh) then return false end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character and parte:IsDescendantOf(plr.Character) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function pegouAlvoNoGrab(meuCh)
+		if not meuCh then return false end
+		for _, d in ipairs(meuCh:GetDescendants()) do
+			if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") or d:IsA("RigidConstraint") or d:IsA("AlignPosition") or d:IsA("BodyPosition") or d:IsA("LinearVelocity") then
+				local p0, p1 = d.Part0, d.Part1
+				if pertenceAOutroPlayer(p0, meuCh) or pertenceAOutroPlayer(p1, meuCh) then
+					return true
+				end
+				if d:IsA("AlignPosition") or d:IsA("LinearVelocity") then
+					local okA, a0, a1 = pcall(function() return d.Attachment0, d.Attachment1 end)
+					if okA then
+						if (a0 and a0.Parent and pertenceAOutroPlayer(a0.Parent, meuCh)) or (a1 and a1.Parent and pertenceAOutroPlayer(a1.Parent, meuCh)) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				for _, d in ipairs(plr.Character:GetDescendants()) do
+					if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") or d:IsA("RigidConstraint") or d:IsA("AlignPosition") or d:IsA("BodyPosition") or d:IsA("LinearVelocity") then
+						local p0, p1 = d.Part0, d.Part1
+						if (p0 and p0:IsDescendantOf(meuCh)) or (p1 and p1:IsDescendantOf(meuCh)) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function puxarParaOrigem(cfDestino, vezes, intervalo)
+		if not cfDestino then return end
+		for _ = 1, vezes do
+			local _, r, h = getCharRootHum(LocalPlayer)
+			if not r or not r.Parent then break end
+			pcall(function()
+				if h then
+					if h.Sit then h.Sit = false end
+					if h.PlatformStand then h.PlatformStand = false end
+					local st = h:GetState()
+					if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll then
+						h:ChangeState(Enum.HumanoidStateType.GettingUp)
+					end
+				end
+				limparVelocidade(r)
+				r.CFrame = cfDestino
+			end)
+			if intervalo and intervalo > 0 then
+				task.wait(intervalo)
+			end
+		end
+	end
+
+	dispararReverseVoid = function()
+		if not reverseAtivo or executando then return end
+		local agora = os.clock()
+		if (agora - ultimoDisparo) < CFG_REV.COOLDOWN then return end
+
+		local _, meuRoot, meuHum = getCharRootHum(LocalPlayer)
+		if not meuRoot then return end
+
+		local cfOrigem = meuRoot.CFrame
+		executando = true
+		reverseVoidAtivoFlag = true
+		ultimoDisparo = agora
+		ultimoUsoGrabProprio = agora
+
+		task.delay(0.95, function()
+			ultimoUsoGrabProprio = os.clock()
+			executando = false
+			reverseVoidAtivoFlag = false
+		end)
+
+		local posVoid = calcularPosVoid(meuRoot.Position)
+		pcall(function()
+			if meuHum and meuHum.Sit then meuHum.Sit = false end
+			limparVelocidade(meuRoot)
+			meuRoot.CFrame = CFrame.new(posVoid)
+		end)
+
+		task.delay(CFG_REV.TEMPO_NO_VOID, function()
+			ultimoUsoGrabProprio = os.clock()
+			puxarParaOrigem(cfOrigem, 8, 0.015)
+
+			local _, rCheck = getCharRootHum(LocalPlayer)
+			if rCheck and rCheck.Position.Y < (cfOrigem.Position.Y - 12) then
+				puxarParaOrigem(cfOrigem, 8, 0.015)
+			end
+
+			ultimoUsoGrabProprio = os.clock()
+			executando = false
+			reverseVoidAtivoFlag = false
+		end)
+	end
+
+	local function updReverseVoidUI()
+		S.voidGrab = reverseAtivo
+		if UI.btnVoidGrab then
+			UI.btnVoidGrab.Text = reverseAtivo and "Void Grab (H): ON" or "Void Grab (H): OFF"
+			UI.btnVoidGrab.BackgroundColor3 = reverseAtivo and CFG.ROXO_ON or CFG.CINZA
+		end
+	end
+
+	setReverseVoid = function(on)
+		reverseAtivo = not not on
+		if not reverseAtivo then
+			executando = false
+			reverseVoidAtivoFlag = false
+		end
+		updReverseVoidUI()
+	end
+
+	RunService.Heartbeat:Connect(function()
+		if executando or not reverseAtivo then return end
+		local ch, root, hum = getCharRootHum(LocalPlayer)
+		if not root or not hum then return end
+		if pegouAlvoNoGrab(ch) then
+			dispararReverseVoid()
+		end
+	end)
+
+	local function monitorarCharacter(ch)
+		if not ch then return end
+		ch.DescendantAdded:Connect(function(desc)
+			if not reverseAtivo or executando then return end
+			if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("Motor6D") or desc:IsA("RigidConstraint") or desc:IsA("AlignPosition") or desc:IsA("BodyPosition") or desc:IsA("LinearVelocity") then
+				task.wait(0.01)
+				if reverseAtivo and not executando and pegouAlvoNoGrab(ch) then
+					dispararReverseVoid()
+					return
+				end
+				task.wait(0.03)
+				if reverseAtivo and not executando and pegouAlvoNoGrab(ch) then
+					dispararReverseVoid()
+				end
+			end
+		end)
+	end
+
+	if LocalPlayer.Character then
+		monitorarCharacter(LocalPlayer.Character)
+	end
+	LocalPlayer.CharacterAdded:Connect(monitorarCharacter)
+
+	UserInputService.InputBegan:Connect(function(inp, gp)
+		if gp or UserInputService:GetFocusedTextBox() then return end
+		if inp.KeyCode == CFG_REV.TECLA_TOGGLE then
+			setReverseVoid(not reverseAtivo)
+		elseif inp.KeyCode == CFG_REV.TECLA_TESTE_MANUAL then
+			ultimoUsoGrabProprio = os.clock()
+			dispararReverseVoid()
+		end
+	end)
+
+	task.defer(updReverseVoidUI)
+end
+
+do
+	local RAIO_LATERAL_MAX = 550
+	local Y_TOPO_MAX = 260
+	local JANELA_PROTECAO_GRAB_PROPRIO = 1.10
+
+	local function getLimiteYBaixo()
+		local limite = workspace.FallenPartsDestroyHeight
+		if typeof(limite) == "number" and limite > -50000 then
+			return math.max(limite + 55, -75)
+		end
+		return -75
+	end
+
+	local function foraDosLimitesMapa(pos)
+		local limiteYBaixo = getLimiteYBaixo()
+		if pos.Y <= limiteYBaixo then
+			return true
+		end
+		if pos.Y >= Y_TOPO_MAX then
+			return true
+		end
+		local dx = pos.X - CF_RETORNO_FIXO.Position.X
+		local dz = pos.Z - CF_RETORNO_FIXO.Position.Z
+		if math.sqrt(dx * dx + dz * dz) >= RAIO_LATERAL_MAX then
+			return true
+		end
+		return false
+	end
+
+	local function resgatarParaCoordenadaFixa()
+		if not S.antiVoid or S.inv then return end
+		if reverseVoidAtivoFlag then return end
+		if (os.clock() - ultimoUsoGrabProprio) < JANELA_PROTECAO_GRAB_PROPRIO then return end
+
+		local _, root, hum = getCR(LocalPlayer)
+		if not root or not root.Parent or not hum then return end
+		if not foraDosLimitesMapa(root.Position) then return end
+
+		pcall(function()
+			if hum.Sit then hum.Sit = false end
+			if hum.PlatformStand then hum.PlatformStand = false end
+			local st = hum:GetState()
+			if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll then
+				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.RotVelocity = Vector3.zero
+			root.CFrame = CF_RETORNO_FIXO
+		end)
+	end
+
+	RunService.RenderStepped:Connect(resgatarParaCoordenadaFixa)
+	RunService.Heartbeat:Connect(resgatarParaCoordenadaFixa)
+end
+
 local function desviarAmg(mr)
 	if not mr or S.inv or (S.ativo and S.lockOn) or UserInputService:GetFocusedTextBox() then return end
 	local lp = Vector3.new(mr.CFrame.LookVector.X, 0, mr.CFrame.LookVector.Z)
@@ -1440,11 +1721,13 @@ end
 
 local function clkRapido()
 	ignHit = true
+	pcall(function()
+		local pos = UserInputService:GetMouseLocation()
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+	end)
 	if typeof(mouse1click) == "function" then
-		mouse1click()
-	else
-		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+		pcall(mouse1click)
 	end
 	ignHit = false
 end
@@ -1766,29 +2049,48 @@ do
 	S.limpEspPlr = limpEspPlr
 end
 
--- ==========================================
--- COMPONENTES VISUAIS (THE VOID PAINEL)
--- ==========================================
-local function brd(inst, esp, cor)
+local function brd(inst, esp, cor, transp)
 	local s = Instance.new("UIStroke")
 	s.Color = cor or CFG.ROXO
 	s.Thickness = esp or 1.0
-	s.Transparency = 0.25
+	s.Transparency = transp or 0.25
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Parent = inst
 	return s
 end
 
+local function mkCard(p, y, h)
+	local c = Instance.new("Frame")
+	c.Size = UDim2.new(1, -28, 0, h)
+	c.Position = UDim2.new(0, 14, 0, y)
+	c.BackgroundColor3 = CFG.FUNDO_CARD
+	c.BackgroundTransparency = 0.24
+	c.BorderSizePixel = 0
+	c.Parent = p
+	Instance.new("UICorner", c).CornerRadius = UDim.new(0, 9)
+	brd(c, 1.0, CFG.ROXO, 0.36)
+	return c
+end
+
 local function mkSec(p, titulo, y)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -24, 0, 18)
+	row.Size = UDim2.new(1, -24, 0, 22)
 	row.Position = UDim2.new(0, 12, 0, y)
 	row.BackgroundTransparency = 1
 	row.Parent = p
 
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.new(0, 6, 0, 6)
+	dot.Position = UDim2.new(0, 0, 0.5, 0)
+	dot.AnchorPoint = Vector2.new(0, 0.5)
+	dot.BackgroundColor3 = CFG.ROXO_NEXUS
+	dot.BorderSizePixel = 0
+	dot.Parent = row
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, 0, 0, 14)
-	lbl.Position = UDim2.new(0, 0, 0, 0)
+	lbl.Size = UDim2.new(1, -14, 1, 0)
+	lbl.Position = UDim2.new(0, 12, 0, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = string.upper(tostring(titulo or ""))
 	lbl.TextColor3 = CFG.ROXO_SUAVE
@@ -1803,7 +2105,7 @@ local function mkSec(p, titulo, y)
 	line.Size = UDim2.new(1, 0, 0, 1)
 	line.Position = UDim2.new(0, 0, 1, -1)
 	line.BackgroundColor3 = CFG.ROXO_NEXUS
-	line.BackgroundTransparency = 0.55
+	line.BackgroundTransparency = 0.65
 	line.BorderSizePixel = 0
 	line.Parent = row
 
@@ -1813,49 +2115,49 @@ end
 local function mkBtn(p, txt, pos, sz, ts)
 	local b = Instance.new("TextButton")
 	b.Size, b.Position, b.BackgroundColor3, b.Text = sz, pos, CFG.CINZA, txt
-	b.TextColor3, b.Font, b.TextSize, b.BorderSizePixel = Color3.fromRGB(244, 242, 250), Enum.Font.GothamBold, ts or 11, 0
+	b.TextColor3, b.Font, b.TextSize, b.BorderSizePixel = Color3.fromRGB(246, 242, 255), Enum.Font.GothamBold, ts or 11, 0
 	b.TextStrokeTransparency = 1
 	b.AutoButtonColor = false
 	b.Parent = p
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-	brd(b, 1.0)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+	brd(b, 1.0, CFG.ROXO, 0.36)
 	return b
 end
 
 local function mkBox(p, ph, pos, alt)
 	local bx = Instance.new("TextBox")
-	bx.Size, bx.Position, bx.BackgroundColor3, bx.Text = UDim2.new(1, -24, 0, alt or 23), pos, CFG.FUNDO_CARD, ""
-	bx.PlaceholderText, bx.PlaceholderColor3 = ph, Color3.fromRGB(145, 142, 165)
-	bx.TextColor3, bx.Font, bx.TextSize, bx.ClearTextOnFocus, bx.BorderSizePixel = Color3.fromRGB(244, 242, 250), Enum.Font.GothamMedium, 11, false, 0
+	bx.Size, bx.Position, bx.BackgroundColor3, bx.Text = UDim2.new(1, -24, 0, alt or 24), pos, CFG.FUNDO_PAINEL, ""
+	bx.PlaceholderText, bx.PlaceholderColor3 = ph, Color3.fromRGB(145, 138, 174)
+	bx.TextColor3, bx.Font, bx.TextSize, bx.ClearTextOnFocus, bx.BorderSizePixel = Color3.fromRGB(246, 242, 255), Enum.Font.GothamMedium, 11, false, 0
 	bx.TextStrokeTransparency = 1
 	bx.Parent = p
-	Instance.new("UICorner", bx).CornerRadius = UDim.new(0, 6)
-	brd(bx, 1.0)
+	Instance.new("UICorner", bx).CornerRadius = UDim.new(0, 7)
+	brd(bx, 1.0, CFG.ROXO, 0.36)
 	return bx
 end
 
 local function mkSlider(p, rot, y, mn, mx, ini, fn)
 	local lbl = Instance.new("TextLabel")
-	lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, y), 1
-	lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize = rot .. tostring(ini), Color3.fromRGB(232, 228, 244), Enum.Font.GothamBold, 11
+	lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -24, 0, 15), UDim2.new(0, 12, 0, y), 1
+	lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize = rot .. tostring(ini), Color3.fromRGB(236, 230, 252), Enum.Font.GothamBold, 11
 	lbl.TextStrokeTransparency = 1
 	lbl.TextXAlignment, lbl.Parent = Enum.TextXAlignment.Left, p
 
 	local tr = Instance.new("TextButton")
-	tr.Size, tr.Position, tr.BackgroundColor3 = UDim2.new(1, -24, 0, 13), UDim2.new(0, 12, 0, y + 15), CFG.CINZA
+	tr.Size, tr.Position, tr.BackgroundColor3 = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, y + 17), CFG.CINZA
 	tr.Text, tr.AutoButtonColor, tr.BorderSizePixel, tr.Parent = "", false, 0, p
 	Instance.new("UICorner", tr).CornerRadius = UDim.new(1, 0)
-	brd(tr, 1.0)
+	brd(tr, 1.0, CFG.ROXO, 0.36)
 
 	local fl = Instance.new("Frame")
 	fl.Size, fl.BackgroundColor3, fl.BorderSizePixel, fl.Parent = UDim2.new(0, 0, 1, 0), CFG.ROXO_NEXUS, 0, tr
 	Instance.new("UICorner", fl).CornerRadius = UDim.new(1, 0)
 
 	local kb = Instance.new("Frame")
-	kb.Size, kb.Position, kb.AnchorPoint = UDim2.new(0, 14, 0, 14), UDim2.new(0, 0, 0.5, 0), Vector2.new(0.5, 0.5)
-	kb.BackgroundColor3, kb.BorderSizePixel, kb.Parent = Color3.fromRGB(248, 246, 255), 0, tr
+	kb.Size, kb.Position, kb.AnchorPoint = UDim2.new(0, 15, 0, 15), UDim2.new(0, 0, 0.5, 0), Vector2.new(0.5, 0.5)
+	kb.BackgroundColor3, kb.BorderSizePixel, kb.Parent = Color3.fromRGB(252, 248, 255), 0, tr
 	Instance.new("UICorner", kb).CornerRadius = UDim.new(1, 0)
-	brd(kb, 1.0)
+	brd(kb, 1.1, CFG.ROXO_NEXUS, 0.15)
 
 	local function setV(nv, disp)
 		local cl = math.clamp(math.floor(nv + 0.5), mn, mx)
@@ -1876,6 +2178,154 @@ local function mkSlider(p, rot, y, mn, mx, ini, fn)
 	}
 end
 
+local function mkScrollPage(parentFrame, canvasHeight)
+	local sf = Instance.new("ScrollingFrame")
+	sf.Size = UDim2.new(1, 0, 1, 0)
+	sf.Position = UDim2.new(0, 0, 0, 0)
+	sf.BackgroundTransparency = 1
+	sf.BorderSizePixel = 0
+	sf.ScrollBarThickness = 5
+	sf.ScrollBarImageColor3 = CFG.ROXO_NEXUS
+	sf.ScrollBarImageTransparency = 0.22
+	sf.ScrollingDirection = Enum.ScrollingDirection.Y
+	sf.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	sf.CanvasSize = UDim2.new(0, 0, 0, canvasHeight or 600)
+	sf.ZIndex = 3
+	sf.Parent = parentFrame
+	return sf
+end
+
+local function criarFundoAnimadoVoid(painelFrame)
+	local bg = Instance.new("Frame")
+	bg.Name = "VoidAnimatedBG"
+	bg.Size = UDim2.new(1, 0, 1, 0)
+	bg.Position = UDim2.new(0, 0, 0, 0)
+	bg.BackgroundColor3 = Color3.fromRGB(5, 4, 10)
+	bg.BackgroundTransparency = 0.08
+	bg.BorderSizePixel = 0
+	bg.ClipsDescendants = true
+	bg.ZIndex = 1
+	bg.Parent = painelFrame
+
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 12, 54)),
+		ColorSequenceKeypoint.new(0.45, Color3.fromRGB(9, 7, 18)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(3, 2, 7)),
+	})
+	grad.Rotation = 115
+	grad.Parent = bg
+
+	local fendaA = Instance.new("Frame")
+	fendaA.Name = "VoidRiftA"
+	fendaA.Size = UDim2.new(1.5, 0, 0.34, 0)
+	fendaA.Position = UDim2.new(-0.25, 0, 0.22, 0)
+	fendaA.Rotation = -14
+	fendaA.BackgroundColor3 = Color3.fromRGB(92, 28, 204)
+	fendaA.BackgroundTransparency = 0.72
+	fendaA.BorderSizePixel = 0
+	fendaA.ZIndex = 1
+	fendaA.Parent = bg
+	local fGradA = Instance.new("UIGradient")
+	fGradA.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.35, 0.35),
+		NumberSequenceKeypoint.new(0.65, 0.35),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	fGradA.Parent = fendaA
+
+	local fendaB = Instance.new("Frame")
+	fendaB.Name = "VoidRiftB"
+	fendaB.Size = UDim2.new(1.5, 0, 0.26, 0)
+	fendaB.Position = UDim2.new(-0.25, 0, 0.62, 0)
+	fendaB.Rotation = 11
+	fendaB.BackgroundColor3 = Color3.fromRGB(45, 14, 118)
+	fendaB.BackgroundTransparency = 0.68
+	fendaB.BorderSizePixel = 0
+	fendaB.ZIndex = 1
+	fendaB.Parent = bg
+	local fGradB = Instance.new("UIGradient")
+	fGradB.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	fGradB.Parent = fendaB
+
+	local silhueta = Instance.new("Frame")
+	silhueta.Name = "VoidSilhouette"
+	silhueta.Size = UDim2.new(0, 190, 0, 290)
+	silhueta.Position = UDim2.new(0.5, 0, 0.54, 0)
+	silhueta.AnchorPoint = Vector2.new(0.5, 0.5)
+	silhueta.BackgroundColor3 = Color3.fromRGB(2, 2, 5)
+	silhueta.BackgroundTransparency = 0.28
+	silhueta.BorderSizePixel = 0
+	silhueta.ZIndex = 1
+	silhueta.Parent = bg
+	Instance.new("UICorner", silhueta).CornerRadius = UDim.new(1, 0)
+
+	local capa = Instance.new("Frame")
+	capa.Name = "VoidCape"
+	capa.Size = UDim2.new(1.35, 0, 0.72, 0)
+	capa.Position = UDim2.new(-0.15, 0, 0.24, 0)
+	capa.Rotation = -12
+	capa.BackgroundColor3 = Color3.fromRGB(4, 3, 9)
+	capa.BackgroundTransparency = 0.22
+	capa.BorderSizePixel = 0
+	capa.ZIndex = 1
+	capa.Parent = silhueta
+	Instance.new("UICorner", capa).CornerRadius = UDim.new(0.5, 0)
+
+	local particulas = {}
+	for i = 1, 18 do
+		local pt = Instance.new("Frame")
+		local sz = (i % 3 == 0) and 6 or ((i % 2 == 0) and 4 or 3)
+		pt.Size = UDim2.new(0, sz, 0, sz)
+		pt.Position = UDim2.new((i * 0.057) % 1, 0, (i * 0.113) % 1, 0)
+		pt.Rotation = 45
+		pt.BackgroundColor3 = (i % 4 == 0) and Color3.fromRGB(168, 118, 255) or Color3.fromRGB(115, 48, 235)
+		pt.BackgroundTransparency = 0.35 + ((i % 4) * 0.12)
+		pt.BorderSizePixel = 0
+		pt.ZIndex = 1
+		pt.Parent = bg
+		Instance.new("UICorner", pt).CornerRadius = UDim.new(1, 0)
+		table.insert(particulas, {
+			frame = pt,
+			baseX = (i * 0.057) % 1,
+			baseY = (i * 0.113) % 1,
+			velY = 0.03 + ((i % 5) * 0.012),
+			ampX = 0.02 + ((i % 3) * 0.012),
+			fase = i * 0.75,
+		})
+	end
+
+	return {
+		container = bg,
+		update = function(t)
+			local on = S.voidBgAnim and painelFrame.Visible
+			bg.Visible = S.voidBgAnim
+			if not on then return end
+
+			grad.Rotation = 115 + math.sin(t * 0.45) * 18
+			fendaA.Position = UDim2.new(-0.25 + math.sin(t * 0.55) * 0.06, 0, 0.20 + math.cos(t * 0.4) * 0.04, 0)
+			fendaA.Rotation = -14 + math.sin(t * 0.5) * 4
+
+			fendaB.Position = UDim2.new(-0.25 + math.cos(t * 0.48) * 0.06, 0, 0.60 + math.sin(t * 0.36) * 0.04, 0)
+			fendaB.Rotation = 11 + math.cos(t * 0.45) * 4
+
+			silhueta.Position = UDim2.new(0.5 + math.sin(t * 0.65) * 0.025, 0, 0.54 + math.cos(t * 0.9) * 0.018, 0)
+			capa.Rotation = -12 + math.sin(t * 1.4) * 6
+
+			for _, p in ipairs(particulas) do
+				local ny = (p.baseY - (t * p.velY)) % 1
+				local nx = p.baseX + math.sin(t * 1.2 + p.fase) * p.ampX
+				p.frame.Position = UDim2.new(math.clamp(nx, 0.02, 0.96), 0, ny, 0)
+			end
+		end
+	}
+end
+
 local function criarPainel()
 	if not parentGui then return end
 	local ant = parentGui:FindFirstChild("UniversalCombatPanel")
@@ -1887,48 +2337,52 @@ local function criarPainel()
 	local fr = Instance.new("Frame")
 	fr.Size, fr.Position, fr.BackgroundColor3 = UDim2.new(0, CFG.PAINEL_W, 0, CFG.PAINEL_H), CFG.POS_PAINEL, CFG.FUNDO_PAINEL
 	fr.BorderSizePixel, fr.Active, fr.ClipsDescendants, fr.Parent = 0, true, true, gui
-	Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 10)
-	brd(fr, 1.3, CFG.ROXO)
+	Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 14)
+	brd(fr, 1.5, CFG.ROXO_NEXUS, 0.20)
 
-	local grad = Instance.new("UIGradient")
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 15, 30)),
-		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(12, 12, 17)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 8, 11)),
-	})
-	grad.Rotation = 90
-	grad.Parent = fr
+	local voidBg = criarFundoAnimadoVoid(fr)
+	voidAnimUpdater = voidBg.update
+
+	local topTrim = Instance.new("Frame")
+	topTrim.Size = UDim2.new(1, -40, 0, 2)
+	topTrim.Position = UDim2.new(0, 20, 0, 4)
+	topTrim.BackgroundColor3 = CFG.ROXO_NEXUS
+	topTrim.BackgroundTransparency = 0.35
+	topTrim.BorderSizePixel = 0
+	topTrim.ZIndex = 3
+	topTrim.Parent = fr
 
 	local topBar = Instance.new("Frame")
-	topBar.Size = UDim2.new(1, -24, 0, 32)
-	topBar.Position = UDim2.new(0, 12, 0, 10)
+	topBar.Size = UDim2.new(1, -28, 0, 42)
+	topBar.Position = UDim2.new(0, 14, 0, 12)
 	topBar.BackgroundColor3 = CFG.FUNDO_TOPO
+	topBar.BackgroundTransparency = 0.16
 	topBar.BorderSizePixel = 0
-	topBar.ZIndex = 2
+	topBar.ZIndex = 3
 	topBar.Parent = fr
-	Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 7)
-	brd(topBar, 1.1, CFG.ROXO)
+	Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
+	brd(topBar, 1.2, CFG.ROXO_NEXUS, 0.25)
 
 	local accent = Instance.new("Frame")
-	accent.Size = UDim2.new(0, 4, 1, -12)
-	accent.Position = UDim2.new(0, 8, 0, 6)
+	accent.Size = UDim2.new(0, 5, 1, -14)
+	accent.Position = UDim2.new(0, 11, 0, 7)
 	accent.BackgroundColor3 = CFG.ROXO_NEXUS
 	accent.BorderSizePixel = 0
-	accent.ZIndex = 3
+	accent.ZIndex = 4
 	accent.Parent = topBar
 	Instance.new("UICorner", accent).CornerRadius = UDim.new(1, 0)
 
 	local tit = Instance.new("TextLabel")
-	tit.Size = UDim2.new(1, EH_HIGHSCHOOL_RP and -78 or -22, 1, 0)
-	tit.Position = UDim2.new(0, 18, 0, 0)
+	tit.Size = UDim2.new(1, EH_HIGHSCHOOL_RP and -84 or -26, 1, 0)
+	tit.Position = UDim2.new(0, 22, 0, 0)
 	tit.BackgroundTransparency = 1
 	tit.Text = "THE VOID PAINEL"
-	tit.TextColor3 = Color3.fromRGB(248, 245, 255)
+	tit.TextColor3 = Color3.fromRGB(255, 253, 255)
 	tit.TextStrokeTransparency = 1
 	tit.Font = Enum.Font.GothamBlack
-	tit.TextSize = 14
+	tit.TextSize = 16
 	tit.TextXAlignment = Enum.TextXAlignment.Left
-	tit.ZIndex = 3
+	tit.ZIndex = 4
 	tit.Parent = topBar
 
 	if EH_HIGHSCHOOL_RP then
@@ -1936,45 +2390,44 @@ local function criarPainel()
 		tagHs.Size = UDim2.new(0, 52, 0, 18)
 		tagHs.Position = UDim2.new(1, -60, 0.5, 0)
 		tagHs.AnchorPoint = Vector2.new(0, 0.5)
-		tagHs.BackgroundColor3 = CFG.ROXO_ON
+		tagHs.BackgroundColor3 = Color3.fromRGB(26, 20, 38)
+		tagHs.BackgroundTransparency = 0.25
 		tagHs.Text = "HS RP"
-		tagHs.TextColor3 = Color3.fromRGB(255, 255, 255)
+		tagHs.TextColor3 = Color3.fromRGB(168, 142, 206)
 		tagHs.TextStrokeTransparency = 1
-		tagHs.Font = Enum.Font.GothamBlack
-		tagHs.TextSize = 10
+		tagHs.Font = Enum.Font.GothamBold
+		tagHs.TextSize = 9
 		tagHs.BorderSizePixel = 0
-		tagHs.ZIndex = 3
+		tagHs.ZIndex = 4
 		tagHs.Parent = topBar
-		Instance.new("UICorner", tagHs).CornerRadius = UDim.new(0, 4)
+		Instance.new("UICorner", tagHs).CornerRadius = UDim.new(0, 5)
+		brd(tagHs, 0.8, CFG.ROXO, 0.55)
 	end
 
-	local sepHeader = Instance.new("Frame")
-	sepHeader.Size = UDim2.new(1, -24, 0, 1)
-	sepHeader.Position = UDim2.new(0, 12, 0, 48)
-	sepHeader.BackgroundColor3 = CFG.ROXO_NEXUS
-	sepHeader.BackgroundTransparency = 0.55
-	sepHeader.BorderSizePixel = 0
-	sepHeader.ZIndex = 2
-	sepHeader.Parent = fr
-
-	local abas = { "Combat", "Move", "Visual", "Config" }
+	local abas = { "Combat", "Move", "Visual", "Misc", "Config" }
 	local tBtns, tPags = {}, {}
 	local bar = Instance.new("Frame")
-	bar.Size, bar.Position, bar.BackgroundTransparency, bar.ZIndex, bar.Parent = UDim2.new(1, -24, 0, 26), UDim2.new(0, 12, 0, 55), 1, 2, fr
-	local gapAbas = 5
-	local innerW = CFG.PAINEL_W - 24
+	bar.Size, bar.Position, bar.BackgroundTransparency, bar.ZIndex, bar.Parent = UDim2.new(1, -28, 0, 30), UDim2.new(0, 14, 0, 62), 1, 3, fr
+	local gapAbas = 6
+	local innerW = CFG.PAINEL_W - 28
 	local wAba = math.floor((innerW - gapAbas * (#abas - 1)) / #abas)
+
+	local rodapeH = 44
+	local topoConteudoY = 100
+	local altConteudo = CFG.PAINEL_H - topoConteudoY - rodapeH - 12
 
 	for i, n in ipairs(abas) do
 		local tb = Instance.new("TextButton")
 		tb.Size, tb.Position, tb.BackgroundColor3, tb.Text = UDim2.new(0, wAba, 1, 0), UDim2.new(0, (i - 1) * (wAba + gapAbas), 0, 0), CFG.CINZA, n
-		tb.TextColor3, tb.Font, tb.TextSize, tb.BorderSizePixel, tb.ZIndex, tb.Parent = Color3.fromRGB(238, 235, 248), Enum.Font.GothamBold, 11, 0, 2, bar
+		tb.BackgroundTransparency = 0.14
+		tb.TextColor3, tb.Font, tb.TextSize, tb.BorderSizePixel, tb.ZIndex, tb.Parent = Color3.fromRGB(236, 232, 248), Enum.Font.GothamBold, 11, 0, 3, bar
 		tb.TextStrokeTransparency = 1
 		tb.AutoButtonColor = false
-		Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 6)
-		brd(tb, 1.0)
+		Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 7)
+		brd(tb, 1.0, CFG.ROXO, 0.36)
+
 		local pg = Instance.new("Frame")
-		pg.Size, pg.Position, pg.BackgroundTransparency, pg.Visible, pg.ZIndex, pg.Parent = UDim2.new(1, 0, 1, -112), UDim2.new(0, 0, 0, 88), 1, i == 1, 2, fr
+		pg.Size, pg.Position, pg.BackgroundTransparency, pg.Visible, pg.ZIndex, pg.Parent = UDim2.new(1, 0, 0, altConteudo), UDim2.new(0, 0, 0, topoConteudoY), 1, i == 1, 3, fr
 		tBtns[n], tPags[n] = tb, pg
 	end
 
@@ -1985,65 +2438,60 @@ local function criarPainel()
 			local b = tBtns[n]
 			if b then
 				b.BackgroundColor3 = on and CFG.ROXO_ON or CFG.CINZA
-				b.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(205, 200, 224)
+				b.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(198, 192, 220)
 			end
 		end
 	end
 	for n, tb in pairs(tBtns) do tb.MouseButton1Click:Connect(function() selAba(n) end) end
 
-	-- ==========================
-	-- ABA COMBAT
-	-- ==========================
-	local pC = tPags.Combat
-	mkSec(pC, "ATAQUE E MIRA", 0)
-	local bAuto = mkBtn(pC, "AutoClick VOID (E): OFF", UDim2.new(0, 12, 0, 20), UDim2.new(1, -24, 0, 24), 11)
-	local bLock = mkBtn(pC, S.lockOn and "Target Lock: ON" or "Target Lock: OFF", UDim2.new(0, 12, 0, 47), UDim2.new(1, -24, 0, 24), 11); bLock.BackgroundColor3 = S.lockOn and CFG.ROXO_ON or CFG.CINZA
-	local bPvp = mkBtn(pC, S.pvpLoop and "PvP Focus Loop: ON" or "PvP Focus Loop: OFF", UDim2.new(0, 12, 0, 74), UDim2.new(1, -24, 0, 24), 11); bPvp.BackgroundColor3 = S.pvpLoop and CFG.ROXO_ON or CFG.CINZA
-	local bKa = mkBtn(pC, S.ka and "Kill Aura (Q): ON" or "Kill Aura (Q): OFF", UDim2.new(0, 12, 0, 101), UDim2.new(0.5, -15, 0, 24), 11); bKa.BackgroundColor3 = S.ka and CFG.ROXO_ON or CFG.CINZA
-	local bCost = mkBtn(pC, S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF", UDim2.new(0.5, 3, 0, 101), UDim2.new(0.5, -15, 0, 24), 11); bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA
+	local pC = mkScrollPage(tPags.Combat, 578)
+	local cAtk = mkCard(pC, 2, 136)
+	mkSec(cAtk, "ATAQUE E MIRA", 8)
+	local bAuto = mkBtn(cAtk, "AutoClick VOID (E): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 27), 11)
+	local bLock = mkBtn(cAtk, S.lockOn and "Target Lock: ON" or "Target Lock: OFF", UDim2.new(0, 12, 0, 67), UDim2.new(0.5, -15, 0, 27), 11); bLock.BackgroundColor3 = S.lockOn and CFG.ROXO_ON or CFG.CINZA
+	local bPvp = mkBtn(cAtk, S.pvpLoop and "PvP Focus Loop: ON" or "PvP Focus Loop: OFF", UDim2.new(0.5, 3, 0, 67), UDim2.new(0.5, -15, 0, 27), 11); bPvp.BackgroundColor3 = S.pvpLoop and CFG.ROXO_ON or CFG.CINZA
+	local bKa = mkBtn(cAtk, S.ka and "Kill Aura (Q): ON" or "Kill Aura (Q): OFF", UDim2.new(0, 12, 0, 99), UDim2.new(0.5, -15, 0, 27), 11); bKa.BackgroundColor3 = S.ka and CFG.ROXO_ON or CFG.CINZA
+	local bCost = mkBtn(cAtk, S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF", UDim2.new(0.5, 3, 0, 99), UDim2.new(0.5, -15, 0, 27), 11); bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA
 
-	mkSec(pC, "GRAB E PUXÃO", 130)
-	local bGrabAssist = mkBtn(pC, S.grabAssist and "Grab (G): ON" or "Grab (G): OFF", UDim2.new(0, 12, 0, 150), UDim2.new(0.5, -15, 0, 24), 11); bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA
-	local bSpamGrab = mkBtn(pC, S.spamGrab and "Spam Grab: ON" or "Spam Grab: OFF", UDim2.new(0.5, 3, 0, 150), UDim2.new(0.5, -15, 0, 24), 11); bSpamGrab.BackgroundColor3 = S.spamGrab and CFG.ROXO_ON or CFG.CINZA
-	local slGrabDist = mkSlider(pC, "Alcance Grab: ", 178, 1, 100, S.grabDist, function(v) S.grabDist = v end)
-	local slGrabPull = mkSlider(pC, "Distância Puxar: ", 209, 1, 100, S.grabPullDist, function(v) S.grabPullDist = v end)
+	local cGrab = mkCard(pC, 148, 188)
+	mkSec(cGrab, "GRAB E VOID", 8)
+	local bGrabAssist = mkBtn(cGrab, S.grabAssist and "Grab (G): ON" or "Grab (G): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA
+	local bSpamGrab = mkBtn(cGrab, S.spamGrab and "Spam Grab: ON" or "Spam Grab: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bSpamGrab.BackgroundColor3 = S.spamGrab and CFG.ROXO_ON or CFG.CINZA
+	local bVoidGrab = mkBtn(cGrab, S.voidGrab and "Void Grab (H): ON" or "Void Grab (H): OFF", UDim2.new(0, 12, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bVoidGrab.BackgroundColor3 = S.voidGrab and CFG.ROXO_ON or CFG.CINZA
+	local bAntiVoid = mkBtn(cGrab, S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF", UDim2.new(0.5, 3, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA
+	local slGrabDist = mkSlider(cGrab, "Alcance Grab: ", 98, 1, 100, S.grabDist, function(v) S.grabDist = v end)
+	local slGrabPull = mkSlider(cGrab, "Distância Puxar: ", 140, 1, 100, S.grabPullDist, function(v) S.grabPullDist = v end)
 
-	mkSec(pC, "PROTEÇÕES E COMBATE", 243)
-	local bRag = mkBtn(pC, S.antiRag and "Anti-Ragdoll: ON" or "Anti-Ragdoll: OFF", UDim2.new(0, 12, 0, 263), UDim2.new(0.5, -15, 0, 24), 11); bRag.BackgroundColor3 = S.antiRag and CFG.ROXO_ON or CFG.CINZA
-	local bGrab = mkBtn(pC, S.antiGrab and "Anti Grab Rag: ON" or "Anti Grab Rag: OFF", UDim2.new(0.5, 3, 0, 263), UDim2.new(0.5, -15, 0, 24), 11); bGrab.BackgroundColor3 = S.antiGrab and CFG.ROXO_ON or CFG.CINZA
-	local bDtp = mkBtn(pC, S.deathTp and "Death TP: ON" or "Death TP: OFF", UDim2.new(0, 12, 0, 290), UDim2.new(0.5, -15, 0, 24), 11); bDtp.BackgroundColor3 = S.deathTp and CFG.ROXO_ON or CFG.CINZA
-	local bNs = mkBtn(pC, S.noSlow and "No Slow: ON" or "No Slow: OFF", UDim2.new(0.5, 3, 0, 290), UDim2.new(0.5, -15, 0, 24), 11); bNs.BackgroundColor3 = S.noSlow and CFG.ROXO_ON or CFG.CINZA
-	local bFgt = mkBtn(pC, S.fighting and "Combate: ON" or "Combate: OFF", UDim2.new(0, 12, 0, 317), UDim2.new(1, -24, 0, 24), 11); bFgt.BackgroundColor3 = S.fighting and CFG.ROXO_ON or CFG.CINZA
+	local cHit = mkCard(pC, 346, 164)
+	mkSec(cHit, "HITBOX E ALVOS", 8)
+	local bHit = mkBtn(cHit, S.hitOn and "Hitbox: ON" or "Hitbox: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bHit.BackgroundColor3 = S.hitOn and CFG.ROXO_ON or CFG.CINZA
+	local bVis = mkBtn(cHit, S.hitVis and "Visível: Sim" or "Visível: Não", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bVis.BackgroundColor3 = S.hitVis and CFG.ROXO_ON or CFG.CINZA
+	local slSize = mkSlider(cHit, "Tamanho Hitbox: ", 67, 3, CFG.HIT_MAX, S.hitSize, function(v) S.hitSize = v; syncHitMarc() end)
+	local bxAmg = mkBox(cHit, "AMG (ex: ana pedro)...", UDim2.new(0, 12, 0, 107), 23)
+	local bxFoc = mkBox(cHit, "Focus (ex: alvo1 alvo2)...", UDim2.new(0, 12, 0, 134), 23)
 
-	mkSec(pC, "HITBOX E ALVOS", 346)
-	local bHit = mkBtn(pC, S.hitOn and "Hitbox: ON" or "Hitbox: OFF", UDim2.new(0, 12, 0, 366), UDim2.new(0.5, -15, 0, 24), 11); bHit.BackgroundColor3 = S.hitOn and CFG.ROXO_ON or CFG.CINZA
-	local bVis = mkBtn(pC, S.hitVis and "Visível: Sim" or "Visível: Não", UDim2.new(0.5, 3, 0, 366), UDim2.new(0.5, -15, 0, 24), 11); bVis.BackgroundColor3 = S.hitVis and CFG.ROXO_ON or CFG.CINZA
-	local slSize = mkSlider(pC, "Tamanho Hitbox: ", 394, 3, CFG.HIT_MAX, S.hitSize, function(v) S.hitSize = v; syncHitMarc() end)
-	local bxAmg = mkBox(pC, "AMG (ex: ana pedro)...", UDim2.new(0, 12, 0, 426), 22)
-	local bxFoc = mkBox(pC, "Focus (ex: alvo1 alvo2)...", UDim2.new(0, 12, 0, 451), 22)
-	local bxBck = mkBox(pC, "Back / Costas (quem puxar)...", UDim2.new(0, 12, 0, 476), 22)
+	local cBack = mkCard(pC, 520, 44)
+	local bxBck = mkBox(cBack, "Back / Costas (quem puxar)...", UDim2.new(0, 12, 0, 10), 24)
 
 	bxAmg:GetPropertyChangedSignal("Text"):Connect(function() S.amg = bxAmg.Text; S.alvoKa = nil; if S.alvoPvp and ehAmg(S.alvoPvp) then S.alvoPvp = nil end; syncHitMarc() end)
 	bxFoc:GetPropertyChangedSignal("Text"):Connect(function() S.focus = bxFoc.Text; S.alvoKa = nil; syncHitMarc() end)
 	bxBck:GetPropertyChangedSignal("Text"):Connect(function() S.backFilt = bxBck.Text end)
 
-	-- ==========================
-	-- ABA MOVE
-	-- ==========================
-	local pM = tPags.Move
-	mkSec(pM, "VELOCIDADE DE MOVIMENTO", 0)
-	local bSpd = mkBtn(pM, S.speedOn and "Speed: ON" or "Speed: OFF", UDim2.new(0, 12, 0, 22), UDim2.new(1, -24, 0, 28), 11); bSpd.BackgroundColor3 = S.speedOn and CFG.ROXO_ON or CFG.CINZA
+	local pM = mkScrollPage(tPags.Move, 304)
+	local cSpd = mkCard(pM, 2, 154)
+	mkSec(cSpd, "VELOCIDADE DE MOVIMENTO", 8)
+	local bSpd = mkBtn(cSpd, S.speedOn and "Speed: ON" or "Speed: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bSpd.BackgroundColor3 = S.speedOn and CFG.ROXO_ON or CFG.CINZA
 
 	local mBox = Instance.new("Frame")
-	mBox.Size, mBox.Position, mBox.BackgroundColor3, mBox.BorderSizePixel, mBox.Parent = UDim2.new(1, -24, 0, 30), UDim2.new(0, 12, 0, 56), CFG.FUNDO_CARD, 0, pM
-	Instance.new("UICorner", mBox).CornerRadius = UDim.new(0, 6)
-	local mStr = brd(mBox, 1.0)
-	local bPrev = Instance.new("TextButton"); bPrev.Size, bPrev.Position, bPrev.BackgroundColor3, bPrev.Text = UDim2.new(0, 28, 1, -4), UDim2.new(0, 2, 0, 2), CFG.CINZA, "<"
-	bPrev.TextColor3, bPrev.Font, bPrev.TextSize, bPrev.BorderSizePixel, bPrev.Parent = Color3.fromRGB(245, 242, 255), Enum.Font.GothamBlack, 12, 0, mBox; bPrev.TextStrokeTransparency = 1; bPrev.AutoButtonColor = false; Instance.new("UICorner", bPrev).CornerRadius = UDim.new(0, 4)
-	local lMod = Instance.new("TextLabel"); lMod.Size, lMod.Position, lMod.BackgroundTransparency = UDim2.new(1, -60, 1, 0), UDim2.new(0, 30, 0, 0), 1
-	lMod.Text, lMod.TextColor3, lMod.Font, lMod.TextSize, lMod.Parent = "Modo: " .. (CFG.MODOS_SPEED[S.speedIdx] or "CFrame"), Color3.fromRGB(224, 198, 250), Enum.Font.GothamBold, 11, mBox; lMod.TextStrokeTransparency = 1
-	local bNext = Instance.new("TextButton"); bNext.Size, bNext.Position, bNext.BackgroundColor3, bNext.Text = UDim2.new(0, 28, 1, -4), UDim2.new(1, -30, 0, 2), CFG.CINZA, ">"
-	bNext.TextColor3, bNext.Font, bNext.TextSize, bNext.BorderSizePixel, bNext.Parent = Color3.fromRGB(245, 242, 255), Enum.Font.GothamBlack, 12, 0, mBox; bNext.TextStrokeTransparency = 1; bNext.AutoButtonColor = false; Instance.new("UICorner", bNext).CornerRadius = UDim.new(0, 4)
+	mBox.Size, mBox.Position, mBox.BackgroundColor3, mBox.BorderSizePixel, mBox.Parent = UDim2.new(1, -24, 0, 30), UDim2.new(0, 12, 0, 69), CFG.FUNDO_PAINEL, 0, cSpd
+	Instance.new("UICorner", mBox).CornerRadius = UDim.new(0, 7)
+	local mStr = brd(mBox, 1.0, CFG.ROXO, 0.36)
+	local bPrev = Instance.new("TextButton"); bPrev.Size, bPrev.Position, bPrev.BackgroundColor3, bPrev.Text = UDim2.new(0, 34, 1, -4), UDim2.new(0, 2, 0, 2), CFG.CINZA, "<"
+	bPrev.TextColor3, bPrev.Font, bPrev.TextSize, bPrev.BorderSizePixel, bPrev.Parent = Color3.fromRGB(245, 242, 255), Enum.Font.GothamBlack, 12, 0, mBox; bPrev.TextStrokeTransparency = 1; bPrev.AutoButtonColor = false; Instance.new("UICorner", bPrev).CornerRadius = UDim.new(0, 5)
+	local lMod = Instance.new("TextLabel"); lMod.Size, lMod.Position, lMod.BackgroundTransparency = UDim2.new(1, -72, 1, 0), UDim2.new(0, 36, 0, 0), 1
+	lMod.Text, lMod.TextColor3, lMod.Font, lMod.TextSize, lMod.Parent = "Modo: " .. (CFG.MODOS_SPEED[S.speedIdx] or "CFrame"), Color3.fromRGB(228, 204, 255), Enum.Font.GothamBold, 11, mBox; lMod.TextStrokeTransparency = 1
+	local bNext = Instance.new("TextButton"); bNext.Size, bNext.Position, bNext.BackgroundColor3, bNext.Text = UDim2.new(0, 34, 1, -4), UDim2.new(1, -36, 0, 2), CFG.CINZA, ">"
+	bNext.TextColor3, bNext.Font, bNext.TextSize, bNext.BorderSizePixel, bNext.Parent = Color3.fromRGB(245, 242, 255), Enum.Font.GothamBlack, 12, 0, mBox; bNext.TextStrokeTransparency = 1; bNext.AutoButtonColor = false; Instance.new("UICorner", bNext).CornerRadius = UDim.new(0, 5)
 
 	local function updMod()
 		lMod.Text = "Modo: " .. (CFG.MODOS_SPEED[S.speedIdx] or "CFrame")
@@ -2054,56 +2502,111 @@ local function criarPainel()
 	bPrev.MouseButton1Click:Connect(function() cicMod(-1) end)
 	bNext.MouseButton1Click:Connect(function() cicMod(1) end)
 
-	local slSpd = mkSlider(pM, "Velocidade Speed: ", 94, CFG.SPEED_MIN, CFG.SPEED_MAX, S.speedVal, function(v) S.speedVal = v end)
+	local slSpd = mkSlider(cSpd, "Velocidade Speed: ", 106, CFG.SPEED_MIN, CFG.SPEED_MAX, S.speedVal, function(v) S.speedVal = v end)
 
-	mkSec(pM, "IMPULSO E PULO", 138)
-	local bJmp = mkBtn(pM, S.jumpOn and "Jump (Multi): ON" or "Jump (Multi): OFF", UDim2.new(0, 12, 0, 160), UDim2.new(1, -24, 0, 28), 11); bJmp.BackgroundColor3 = S.jumpOn and CFG.ROXO_ON or CFG.CINZA
-	local slJmp = mkSlider(pM, "Potência Jump: ", 196, CFG.JUMP_MIN, CFG.JUMP_MAX, S.jumpVal, function(v) S.jumpVal = v; aplJump() end)
+	local cJmp = mkCard(pM, 166, 122)
+	mkSec(cJmp, "IMPULSO E PULO", 8)
+	local bJmp = mkBtn(cJmp, S.jumpOn and "Jump (Multi): ON" or "Jump (Multi): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bJmp.BackgroundColor3 = S.jumpOn and CFG.ROXO_ON or CFG.CINZA
+	local slJmp = mkSlider(cJmp, "Potência Jump: ", 70, CFG.JUMP_MIN, CFG.JUMP_MAX, S.jumpVal, function(v) S.jumpVal = v; aplJump() end)
 
-	-- ==========================
-	-- ABA VISUAL
-	-- ==========================
-	local pV = tPags.Visual
-	mkSec(pV, "PERSONAGEM E HUD", 0)
-	local bNa = mkBtn(pV, S.noAnim and "No Animation: ON" or "No Animation: OFF", UDim2.new(0, 12, 0, 22), UDim2.new(1, -24, 0, 27), 11); bNa.BackgroundColor3 = S.noAnim and CFG.ROXO_ON or CFG.CINZA
-	local bIv = mkBtn(pV, S.inv and "Invisível: ON" or "Invisível: OFF", UDim2.new(0, 12, 0, 53), UDim2.new(1, -24, 0, 27), 11); bIv.BackgroundColor3 = S.inv and CFG.ROXO_ON or CFG.CINZA
-	local bHl = mkBtn(pV, S.hudLosango and "HUD Losango: ON" or "HUD Losango: OFF", UDim2.new(0, 12, 0, 84), UDim2.new(0.5, -15, 0, 26), 11); bHl.BackgroundColor3 = S.hudLosango and CFG.ROXO_ON or CFG.CINZA
-	local bHs = mkBtn(pV, S.hudStats and "FPS / MS: ON" or "FPS / MS: OFF", UDim2.new(0.5, 3, 0, 84), UDim2.new(0.5, -15, 0, 26), 11); bHs.BackgroundColor3 = S.hudStats and CFG.ROXO_ON or CFG.CINZA
+	local pV = mkScrollPage(tPags.Visual, 328)
+	local cHud = mkCard(pV, 2, 168)
+	mkSec(cHud, "PERSONAGEM E VOID BG", 8)
+	local bNa = mkBtn(cHud, S.noAnim and "No Animation: ON" or "No Animation: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bNa.BackgroundColor3 = S.noAnim and CFG.ROXO_ON or CFG.CINZA
+	local bIv = mkBtn(cHud, S.inv and "Invisível: ON" or "Invisível: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bIv.BackgroundColor3 = S.inv and CFG.ROXO_ON or CFG.CINZA
+	local bHl = mkBtn(cHud, S.hudLosango and "HUD Losango: ON" or "HUD Losango: OFF", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bHl.BackgroundColor3 = S.hudLosango and CFG.ROXO_ON or CFG.CINZA
+	local bHs = mkBtn(cHud, S.hudStats and "FPS / MS: ON" or "FPS / MS: OFF", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bHs.BackgroundColor3 = S.hudStats and CFG.ROXO_ON or CFG.CINZA
+	local bVoidBg = mkBtn(cHud, S.voidBgAnim and "Fundo Void Animado: ON" or "Fundo Void Animado: OFF", UDim2.new(0, 12, 0, 103), UDim2.new(1, -24, 0, 28), 11); bVoidBg.BackgroundColor3 = S.voidBgAnim and CFG.ROXO_ON or CFG.CINZA
 
-	mkSec(pV, "VOID ESP", 120)
-	local bEsp = mkBtn(pV, S.espOn and "VOID ESP: ON" or "VOID ESP: OFF", UDim2.new(0, 12, 0, 142), UDim2.new(1, -24, 0, 27), 11); bEsp.BackgroundColor3 = S.espOn and CFG.ROXO_ON or CFG.CINZA
-	local bEspN = mkBtn(pV, S.espName and "ESP Name: ON" or "ESP Name: OFF", UDim2.new(0, 12, 0, 173), UDim2.new(0.5, -15, 0, 26), 11); bEspN.BackgroundColor3 = S.espName and CFG.ROXO_ON or CFG.CINZA
-	local bEspH = mkBtn(pV, S.espHp and "ESP Health: ON" or "ESP Health: OFF", UDim2.new(0.5, 3, 0, 173), UDim2.new(0.5, -15, 0, 26), 11); bEspH.BackgroundColor3 = S.espHp and CFG.ROXO_ON or CFG.CINZA
-	local bEspB = mkBtn(pV, S.espBody and "ESP Body: ON" or "ESP Body: OFF", UDim2.new(0, 12, 0, 203), UDim2.new(1, -24, 0, 26), 11); bEspB.BackgroundColor3 = S.espBody and CFG.ROXO_ON or CFG.CINZA
+	local cEsp = mkCard(pV, 180, 138)
+	mkSec(cEsp, "VOID ESP", 8)
+	local bEsp = mkBtn(cEsp, S.espOn and "VOID ESP: ON" or "VOID ESP: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bEsp.BackgroundColor3 = S.espOn and CFG.ROXO_ON or CFG.CINZA
+	local bEspN = mkBtn(cEsp, S.espName and "ESP Name: ON" or "ESP Name: OFF", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 26), 11); bEspN.BackgroundColor3 = S.espName and CFG.ROXO_ON or CFG.CINZA
+	local bEspH = mkBtn(cEsp, S.espHp and "ESP Health: ON" or "ESP Health: OFF", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 26), 11); bEspH.BackgroundColor3 = S.espHp and CFG.ROXO_ON or CFG.CINZA
+	local bEspB = mkBtn(cEsp, S.espBody and "ESP Body: ON" or "ESP Body: OFF", UDim2.new(0, 12, 0, 101), UDim2.new(1, -24, 0, 26), 11); bEspB.BackgroundColor3 = S.espBody and CFG.ROXO_ON or CFG.CINZA
 
-	-- ==========================
-	-- ABA CONFIG (ÚNICO BOTÃO RESETAR PERSONAGEM)
-	-- ==========================
-	local pCfg = tPags.Config
-	mkSec(pCfg, "DESEMPENHO E JANELA", 0)
-	local bOpt = mkBtn(pCfg, S.boostFps and "Otimizar FPS / Rede: ON" or "Otimizar FPS / Rede: OFF", UDim2.new(0, 12, 0, 22), UDim2.new(1, -24, 0, 28), 11); bOpt.BackgroundColor3 = S.boostFps and CFG.ROXO_ON or CFG.CINZA
-	local bRstChar = mkBtn(pCfg, "Resetar Personagem", UDim2.new(0, 12, 0, 54), UDim2.new(1, -24, 0, 28), 11)
-	local bRst = mkBtn(pCfg, "Resetar Posição do Painel", UDim2.new(0, 12, 0, 86), UDim2.new(1, -24, 0, 28), 11)
+	local pMisc = mkScrollPage(tPags.Misc, 244)
+	local cMiscProt = mkCard(pMisc, 2, 136)
+	mkSec(cMiscProt, "PROTEÇÕES VARIADAS", 8)
+	local bRag = mkBtn(cMiscProt, S.antiRag and "Anti-Ragdoll: ON" or "Anti-Ragdoll: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bRag.BackgroundColor3 = S.antiRag and CFG.ROXO_ON or CFG.CINZA
+	local bGrab = mkBtn(cMiscProt, S.antiGrab and "Anti Grab Rag: ON" or "Anti Grab Rag: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bGrab.BackgroundColor3 = S.antiGrab and CFG.ROXO_ON or CFG.CINZA
+	local bDtp = mkBtn(cMiscProt, S.deathTp and "Death TP: ON" or "Death TP: OFF", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bDtp.BackgroundColor3 = S.deathTp and CFG.ROXO_ON or CFG.CINZA
+	local bNs = mkBtn(cMiscProt, S.noSlow and "No Slow: ON" or "No Slow: OFF", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bNs.BackgroundColor3 = S.noSlow and CFG.ROXO_ON or CFG.CINZA
 
-	mkSec(pCfg, "ATALHOS DO TECLADO", 124)
-	local infCard = Instance.new("Frame")
-	infCard.Size = UDim2.new(1, -24, 0, 110)
-	infCard.Position = UDim2.new(0, 12, 0, 146)
-	infCard.BackgroundColor3 = CFG.FUNDO_CARD
-	infCard.BorderSizePixel = 0
-	infCard.Parent = pCfg
-	Instance.new("UICorner", infCard).CornerRadius = UDim.new(0, 6)
-	brd(infCard, 1.0)
+	local cMiscUtil = mkCard(pMisc, 148, 84)
+	mkSec(cMiscUtil, "ESTADO E UTILIDADES", 8)
+	local bFgt = mkBtn(cMiscUtil, S.fighting and "Combate: ON" or "Combate: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 34), 11); bFgt.BackgroundColor3 = S.fighting and CFG.ROXO_ON or CFG.CINZA
 
-	local inf = Instance.new("TextLabel")
-	inf.Size, inf.Position, inf.BackgroundTransparency = UDim2.new(1, -16, 1, -10), UDim2.new(0, 8, 0, 5), 1
-	inf.Text, inf.TextColor3, inf.TextWrapped, inf.Font, inf.TextSize = "AutoClick: E\nKill Aura: Q\nGrab Assist: G\nAbrir / Ocultar Painel: J\nCancelar PvP Loop: R / RMB", Color3.fromRGB(220, 216, 236), true, Enum.Font.GothamMedium, 11
-	inf.TextXAlignment, inf.TextYAlignment, inf.Parent = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, infCard
-	inf.TextStrokeTransparency = 1
+	local pCfg = mkScrollPage(tPags.Config, 346)
+	local cCfgWin = mkCard(pCfg, 2, 136)
+	mkSec(cCfgWin, "DESEMPENHO E JANELA", 8)
+	local bOpt = mkBtn(cCfgWin, S.boostFps and "Otimizar FPS / Rede: ON" or "Otimizar FPS / Rede: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bOpt.BackgroundColor3 = S.boostFps and CFG.ROXO_ON or CFG.CINZA
+	local bRstChar = mkBtn(cCfgWin, "Resetar Personagem", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11)
+	local bRst = mkBtn(cCfgWin, "Resetar Posição", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11)
+
+	local atalhosLista = {
+		{ tecla = "E", acao = "AutoClick VOID" },
+		{ tecla = "Q", acao = "Kill Aura" },
+		{ tecla = "G", acao = "Grab Assist / Void" },
+		{ tecla = "H", acao = "Alternar Void Grab" },
+		{ tecla = "J", acao = "Abrir / Ocultar Painel" },
+		{ tecla = "R / RMB", acao = "Cancelar PvP Loop" },
+	}
+	local cCfgKeys = mkCard(pCfg, 148, 34 + (#atalhosLista * 28))
+	mkSec(cCfgKeys, "ATALHOS DO TECLADO", 8)
+
+	for idx, item in ipairs(atalhosLista) do
+		local yRow = 34 + ((idx - 1) * 28)
+		local rowBg = Instance.new("Frame")
+		rowBg.Size = UDim2.new(1, -24, 0, 23)
+		rowBg.Position = UDim2.new(0, 12, 0, yRow)
+		rowBg.BackgroundColor3 = CFG.FUNDO_PAINEL
+		rowBg.BackgroundTransparency = 0.25
+		rowBg.BorderSizePixel = 0
+		rowBg.Parent = cCfgKeys
+		Instance.new("UICorner", rowBg).CornerRadius = UDim.new(0, 6)
+		brd(rowBg, 0.8, CFG.ROXO, 0.45)
+
+		local keyBadge = Instance.new("TextLabel")
+		keyBadge.Size = UDim2.new(0, 62, 1, -4)
+		keyBadge.Position = UDim2.new(0, 3, 0, 2)
+		keyBadge.BackgroundColor3 = CFG.ROXO_ON
+		keyBadge.Text = item.tecla
+		keyBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
+		keyBadge.TextStrokeTransparency = 1
+		keyBadge.Font = Enum.Font.GothamBlack
+		keyBadge.TextSize = 10
+		keyBadge.BorderSizePixel = 0
+		keyBadge.Parent = rowBg
+		Instance.new("UICorner", keyBadge).CornerRadius = UDim.new(0, 5)
+
+		local descLbl = Instance.new("TextLabel")
+		descLbl.Size = UDim2.new(1, -76, 1, 0)
+		descLbl.Position = UDim2.new(0, 72, 0, 0)
+		descLbl.BackgroundTransparency = 1
+		descLbl.Text = item.acao
+		descLbl.TextColor3 = Color3.fromRGB(246, 244, 255)
+		descLbl.TextStrokeTransparency = 1
+		descLbl.Font = Enum.Font.GothamBold
+		descLbl.TextSize = 11
+		descLbl.TextXAlignment = Enum.TextXAlignment.Left
+		descLbl.Parent = rowBg
+	end
+
+	local rodBox = Instance.new("Frame")
+	rodBox.Size = UDim2.new(1, -28, 0, 30)
+	rodBox.Position = UDim2.new(0, 14, 1, -38)
+	rodBox.BackgroundColor3 = CFG.FUNDO_RODAPE
+	rodBox.BackgroundTransparency = 0.16
+	rodBox.BorderSizePixel = 0
+	rodBox.ZIndex = 3
+	rodBox.Parent = fr
+	Instance.new("UICorner", rodBox).CornerRadius = UDim.new(0, 8)
+	brd(rodBox, 1.0, CFG.ROXO_NEXUS, 0.35)
 
 	local rod = Instance.new("TextLabel")
-	rod.Size, rod.Position, rod.BackgroundTransparency = UDim2.new(1, -24, 0, 18), UDim2.new(0, 12, 1, -22), 1
-	rod.Text, rod.TextColor3, rod.Font, rod.TextSize, rod.ZIndex, rod.Parent = "By: VOID Santos7x", Color3.fromRGB(220, 194, 248), Enum.Font.GothamBold, 11, 2, fr
+	rod.Size, rod.Position, rod.BackgroundTransparency = UDim2.new(1, -16, 1, 0), UDim2.new(0, 8, 0, 0), 1
+	rod.Text, rod.TextColor3, rod.Font, rod.TextSize, rod.ZIndex, rod.Parent = "By: VOID Santos7x", Color3.fromRGB(232, 210, 255), Enum.Font.GothamBold, 11, 4, rodBox
 	rod.TextStrokeTransparency = 1
 
 	local dragSl, dragFr, offFr = nil, false, Vector2.zero
@@ -2132,6 +2635,8 @@ local function criarPainel()
 	bCost.MouseButton1Click:Connect(function() S.backCostas = not S.backCostas; bCost.Text = S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF"; bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA end)
 	bGrabAssist.MouseButton1Click:Connect(function() S.grabAssist = not S.grabAssist; bGrabAssist.Text = S.grabAssist and "Grab (G): ON" or "Grab (G): OFF"; bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA end)
 	bSpamGrab.MouseButton1Click:Connect(function() setSpamGrab(not S.spamGrab) end)
+	bVoidGrab.MouseButton1Click:Connect(function() if setReverseVoid then setReverseVoid(not S.voidGrab) end end)
+	bAntiVoid.MouseButton1Click:Connect(function() S.antiVoid = not S.antiVoid; bAntiVoid.Text = S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF"; bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA end)
 	bRag.MouseButton1Click:Connect(function() S.antiRag = not S.antiRag; bRag.Text = S.antiRag and "Anti-Ragdoll: ON" or "Anti-Ragdoll: OFF"; bRag.BackgroundColor3 = S.antiRag and CFG.ROXO_ON or CFG.CINZA end)
 	bGrab.MouseButton1Click:Connect(function() S.antiGrab = not S.antiGrab; bGrab.Text = S.antiGrab and "Anti Grab Rag: ON" or "Anti Grab Rag: OFF"; bGrab.BackgroundColor3 = S.antiGrab and CFG.ROXO_ON or CFG.CINZA end)
 	bDtp.MouseButton1Click:Connect(function() S.deathTp = not S.deathTp; bDtp.Text = S.deathTp and "Death TP: ON" or "Death TP: OFF"; bDtp.BackgroundColor3 = S.deathTp and CFG.ROXO_ON or CFG.CINZA end)
@@ -2146,6 +2651,7 @@ local function criarPainel()
 	bNa.MouseButton1Click:Connect(function() setNoAnim(not S.noAnim) end)
 	bHl.MouseButton1Click:Connect(function() S.hudLosango = not S.hudLosango; bHl.Text = S.hudLosango and "HUD Losango: ON" or "HUD Losango: OFF"; bHl.BackgroundColor3 = S.hudLosango and CFG.ROXO_ON or CFG.CINZA; if UI.hudGui then UI.hudGui.Enabled = S.hudLosango end end)
 	bHs.MouseButton1Click:Connect(function() S.hudStats = not S.hudStats; bHs.Text = S.hudStats and "FPS / MS: ON" or "FPS / MS: OFF"; bHs.BackgroundColor3 = S.hudStats and CFG.ROXO_ON or CFG.CINZA; if UI.stats then UI.stats.Visible = S.hudStats end end)
+	bVoidBg.MouseButton1Click:Connect(function() S.voidBgAnim = not S.voidBgAnim; bVoidBg.Text = S.voidBgAnim and "Fundo Void Animado: ON" or "Fundo Void Animado: OFF"; bVoidBg.BackgroundColor3 = S.voidBgAnim and CFG.ROXO_ON or CFG.CINZA end)
 	bIv.MouseButton1Click:Connect(function() setInv(not S.inv) end)
 	bEsp.MouseButton1Click:Connect(function() S.espOn = not S.espOn; bEsp.Text = S.espOn and "VOID ESP: ON" or "VOID ESP: OFF"; bEsp.BackgroundColor3 = S.espOn and CFG.ROXO_ON or CFG.CINZA; tEsp = 0; S.syncEsp(os.clock()) end)
 	bEspN.MouseButton1Click:Connect(function() S.espName = not S.espName; bEspN.Text = S.espName and "ESP Name: ON" or "ESP Name: OFF"; bEspN.BackgroundColor3 = S.espName and CFG.ROXO_ON or CFG.CINZA; tEsp = 0; S.syncEsp(os.clock()) end)
@@ -2155,7 +2661,7 @@ local function criarPainel()
 	bRst.MouseButton1Click:Connect(function() fr.Position = CFG.POS_PAINEL end)
 
 	selAba("Combat")
-	UI.painel, UI.btnAuto, UI.btnKa, UI.btnInv, UI.btnSpamGrab, UI.btnFight, UI.btnNoAnim = fr, bAuto, bKa, bIv, bSpamGrab, bFgt, bNa
+	UI.painel, UI.btnAuto, UI.btnKa, UI.btnInv, UI.btnSpamGrab, UI.btnVoidGrab, UI.btnAntiVoid, UI.btnFight, UI.btnNoAnim = fr, bAuto, bKa, bIv, bSpamGrab, bVoidGrab, bAntiVoid, bFgt, bNa
 	updKaUI(S.ka)
 	updInvUI(S.inv)
 	updFightUI()
@@ -2193,6 +2699,7 @@ UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp or UserInputService:GetFocusedTextBox() then return end
 	if inp.KeyCode == CFG.KEY_ESPECIAL then
 		tEsp = os.clock()
+		ultimoUsoGrabProprio = os.clock()
 		aplGrabAssist(true, true)
 	elseif inp.KeyCode == CFG.KEY_KA then
 		setKa(not S.ka)
@@ -2214,6 +2721,7 @@ pcall(function() RunService:UnbindFromRenderStep("UniversalCharTargetLock") end)
 local accFps, cntFps, uFps, uPing = 0, 0, nil, nil
 RunService.RenderStepped:Connect(function(dt)
 	local now = os.clock()
+	if voidAnimUpdater then voidAnimUpdater(now) end
 	if S.pvpLoop and not S.alvoPvp and now <= S.tJanelaHit then regPvpHit() end
 	aplFoco()
 	restPulso()
@@ -2263,4 +2771,18 @@ Players.PlayerRemoving:Connect(function(plr)
 	S.limpEspPlr(plr)
 end)
 
-print("[The VOID Painel] Varredura concluída: atalhos Q/E, botões, Combate ON/OFF e Resetar Personagem corrigidos.")
+LocalPlayer.Idled:Connect(function()
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if cam and cam.CameraType == Enum.CameraType.Custom then
+			cam.CFrame = cam.CFrame * CFrame.Angles(0, math.rad(0.001), 0)
+		end
+	end)
+	pcall(function()
+		local pos = UserInputService:GetMouseLocation()
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 2, true, game, 1)
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 2, false, game, 1)
+	end)
+end)
+
+print("[The VOID Painel] Fundo animado do Void carregado.")
