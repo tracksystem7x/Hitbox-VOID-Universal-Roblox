@@ -876,7 +876,6 @@ LocalPlayer.CharacterAdded:Connect(function(nc)
 	monMorte(nc)
 	recQueda(nc)
 	task.delay(1, applyExtendedRange)
-	if S.fighting then task.delay(0.3, function() if S.fighting then setFighting(true) end end) end
 	if S.deathTp and dest then
 		task.spawn(function()
 			local r = nc:FindFirstChild("HumanoidRootPart") or nc:WaitForChild("HumanoidRootPart", 5)
@@ -1336,221 +1335,233 @@ end
 local setReverseVoid
 local dispararReverseVoid
 do
-	local CFG_REV = {
-		ATIVADO_POR_PADRAO = true,
-		TECLA_TOGGLE = Enum.KeyCode.H,
-		TECLA_TESTE_MANUAL = Enum.KeyCode.G,
-		COOLDOWN = 0.25,
-		TEMPO_NO_VOID = 0.08,
-		Y_VOID = -260,
-		MARGEM_DESTROY = 80,
+	local CFG_VOID_TRIGGER = {
+		TECLA_GATILHO = Enum.KeyCode.H,
+		VoidY = -100,
+		GrabRange = 18,
+		HoldTime = 0.42,
+		Cooldown = 0.45,
 	}
 
-	local reverseAtivo = CFG_REV.ATIVADO_POR_PADRAO
 	local executando = false
 	local ultimoDisparo = 0
+	local noClipCache = {}
+	local remotesGrabCache = nil
 
-	local function getCharRootHum(plr)
-		local ch = plr and plr.Character
-		if not ch then return nil, nil, nil end
-		local hum = ch:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health <= 0 then return ch, nil, hum end
-		local root = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
-		return ch, root, hum
+	local function getRootSync(char)
+		return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
 	end
 
-	local function limparVelocidade(root)
-		if not root or not root.Parent then return end
-		pcall(function()
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-			root.RotVelocity = Vector3.zero
+-- 1. Detectar vínculos/soldas entre o seu personagem e o alvo
+	local function acharVinculoComAlvo(myChar, alvoChar)
+		if not myChar or not alvoChar then return nil end
+		for _, d in ipairs(myChar:GetDescendants()) do
+			local p0, p1 = nil, nil
+			if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") then
+				p0, p1 = d.Part0, d.Part1
+			elseif d:IsA("RigidConstraint") then
+				p0 = d.Attachment0 and d.Attachment0.Parent
+				p1 = d.Attachment1 and d.Attachment1.Parent
+			end
+			if p0 and p1 then
+				if (p0:IsDescendantOf(myChar) and p1:IsDescendantOf(alvoChar))
+					or (p1:IsDescendantOf(myChar) and p0:IsDescendantOf(alvoChar)) then
+					return d
+				end
+			end
+		end
+		return nil
+	end
+
+	-- 2. Zerar forças/velocidades em todas as partes do personagem
+	local function limparFisicaCompleta(char)
+		if not char then return end
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") then
+				pcall(function()
+					p.AssemblyLinearVelocity = Vector3.zero
+					p.AssemblyAngularVelocity = Vector3.zero
+					p.RotVelocity = Vector3.zero
+				end)
+			end
+		end
+	end
+
+	-- 3. Alternar CanCollide temporariamente com restauração segura
+	local function setNoClipTemporario(char, ativar, cache)
+		if not char then return end
+		if ativar then
+			for _, p in ipairs(char:GetDescendants()) do
+				if p:IsA("BasePart") then
+					if cache[p] == nil then cache[p] = p.CanCollide end
+					pcall(function() p.CanCollide = false end)
+				end
+			end
+		else
+			for p, orig in pairs(cache) do
+				if p and p.Parent then
+					pcall(function() p.CanCollide = orig end)
+				end
+				cache[p] = nil
+			end
+		end
+	end
+
+	-- 4. Buscar e acionar remotes ligados a Grab / Void / Carry / Ragdoll
+	local function buscarRemotesGrab(pasta)
+		local encontrados = {}
+		if not pasta then return encontrados end
+		for _, obj in ipairs(pasta:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+				local nome = string.lower(obj.Name)
+				if nome:find("grab", 1, true) or nome:find("void", 1, true) or nome:find("carry", 1, true) or nome:find("ragdoll", 1, true) then
+					table.insert(encontrados, obj)
+				end
+			end
+		end
+		return encontrados
+	end
+
+	local function dispararRemotesGrab(alvoRoot)
+		if not remotesGrabCache then
+			remotesGrabCache = buscarRemotesGrab(ReplicatedStorage)
+		end
+		for _, rem in ipairs(remotesGrabCache) do
+			if rem and rem.Parent then
+				pcall(function()
+					if rem:IsA("RemoteEvent") then
+						if alvoRoot and alvoRoot.Parent then
+							rem:FireServer(alvoRoot.Parent)
+						else
+							rem:FireServer()
+						end
+					elseif rem:IsA("RemoteFunction") then
+						if alvoRoot and alvoRoot.Parent then
+							rem:InvokeServer(alvoRoot.Parent)
+						else
+							rem:InvokeServer()
+						end
+					end
+				end)
+			end
+		end
+	end
+
+	local function findClosestTarget(myChar, myRoot)
+		local bestRoot, bestChar, bestDist = nil, nil, CFG_VOID_TRIGGER.GrabRange
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character and elegivel(plr) then
+				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+				local root = getRootSync(plr.Character)
+				if hum and hum.Health > 0 and root then
+					local d = (root.Position - myRoot.Position).Magnitude
+					if acharVinculoComAlvo(myChar, plr.Character) then
+						return root, plr.Character
+					end
+					if d <= bestDist then
+						bestDist = d
+						bestRoot = root
+						bestChar = plr.Character
+					end
+				end
+			end
+		end
+		return bestRoot, bestChar
+	end
+
+	local function updTriggerUI(disparando)
+		S.voidGrab = not not disparando
+		if UI.btnVoidGrab then
+			UI.btnVoidGrab.Text = disparando and "Void Grab (H): ATIVO" or "Void Grab (H): Gatilho"
+			UI.btnVoidGrab.BackgroundColor3 = disparando and CFG.ROXO_ON or CFG.CINZA
+		end
+	end
+
+	-- 5. Sustentar posição no void por Heartbeat com retorno limpo
+	local function puxarParaVoidTemporario(myChar, myHum, root, voidY, duracao, aoTerminar)
+		if not root or not root.Parent then
+			if aoTerminar then aoTerminar() end
+			return
+		end
+		local origem = root.CFrame
+		local alvoCF = CFrame.new(root.Position.X, voidY, root.Position.Z)
+		local fim = os.clock() + (duracao or 0.42)
+		local conn
+		conn = RunService.Heartbeat:Connect(function()
+			if os.clock() >= fim or not root.Parent or LocalPlayer.Character ~= myChar then
+				if conn then conn:Disconnect() end
+				pcall(function()
+					if myChar and myChar.Parent then
+						setNoClipTemporario(myChar, false, noClipCache)
+						limparFisicaCompleta(myChar)
+					end
+					if root and root.Parent then
+						root.AssemblyLinearVelocity = Vector3.zero
+						root.AssemblyAngularVelocity = Vector3.zero
+						root.CFrame = origem
+					end
+					if myHum and myHum.Parent and myHum.PlatformStand then
+						myHum.PlatformStand = false
+						myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+					end
+				end)
+				if aoTerminar then aoTerminar() end
+				return
+			end
+			pcall(function()
+				if myChar and myChar.Parent then
+					limparFisicaCompleta(myChar)
+				end
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = alvoCF
+			end)
 		end)
 	end
 
-	local function calcularPosVoid(posAtual)
-		local limite = workspace.FallenPartsDestroyHeight
-		local yAlvo = CFG_REV.Y_VOID
-		if typeof(limite) == "number" and limite > -50000 then
-			local minSeguro = limite + CFG_REV.MARGEM_DESTROY
-			if yAlvo < minSeguro then
-				yAlvo = math.min(posAtual.Y - 40, minSeguro)
-			end
-		end
-		if yAlvo > (posAtual.Y - 120) then
-			yAlvo = posAtual.Y - 120
-		end
-		return Vector3.new(posAtual.X, yAlvo, posAtual.Z)
-	end
-
-	local function pertenceAOutroPlayer(parte, meuCh)
-		if not parte or not parte.Parent or parte:IsDescendantOf(meuCh) then return false end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Character and parte:IsDescendantOf(plr.Character) then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function pegouAlvoNoGrab(meuCh)
-		if not meuCh then return false end
-		for _, d in ipairs(meuCh:GetDescendants()) do
-			if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") or d:IsA("RigidConstraint") or d:IsA("AlignPosition") or d:IsA("BodyPosition") or d:IsA("LinearVelocity") then
-				local p0, p1 = d.Part0, d.Part1
-				if pertenceAOutroPlayer(p0, meuCh) or pertenceAOutroPlayer(p1, meuCh) then
-					return true
-				end
-				if d:IsA("AlignPosition") or d:IsA("LinearVelocity") then
-					local okA, a0, a1 = pcall(function() return d.Attachment0, d.Attachment1 end)
-					if okA then
-						if (a0 and a0.Parent and pertenceAOutroPlayer(a0.Parent, meuCh)) or (a1 and a1.Parent and pertenceAOutroPlayer(a1.Parent, meuCh)) then
-							return true
-						end
-					end
-				end
-			end
-		end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Character then
-				for _, d in ipairs(plr.Character:GetDescendants()) do
-					if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") or d:IsA("RigidConstraint") or d:IsA("AlignPosition") or d:IsA("BodyPosition") or d:IsA("LinearVelocity") then
-						local p0, p1 = d.Part0, d.Part1
-						if (p0 and p0:IsDescendantOf(meuCh)) or (p1 and p1:IsDescendantOf(meuCh)) then
-							return true
-						end
-					end
-				end
-			end
-		end
-		return false
-	end
-
-	local function puxarParaOrigem(cfDestino, vezes, intervalo)
-		if not cfDestino then return end
-		for _ = 1, vezes do
-			local _, r, h = getCharRootHum(LocalPlayer)
-			if not r or not r.Parent then break end
-			pcall(function()
-				if h then
-					if h.Sit then h.Sit = false end
-					if h.PlatformStand then h.PlatformStand = false end
-					local st = h:GetState()
-					if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll then
-						h:ChangeState(Enum.HumanoidStateType.GettingUp)
-					end
-				end
-				limparVelocidade(r)
-				r.CFrame = cfDestino
-			end)
-			if intervalo and intervalo > 0 then
-				task.wait(intervalo)
-			end
-		end
-	end
-
-	dispararReverseVoid = function()
-		if not reverseAtivo or executando then return end
+	dispararReverseVoid = function(targetRoot)
+		if executando then return end
 		local agora = os.clock()
-		if (agora - ultimoDisparo) < CFG_REV.COOLDOWN then return end
+		if (agora - ultimoDisparo) < CFG_VOID_TRIGGER.Cooldown then return end
 
-		local _, meuRoot, meuHum = getCharRootHum(LocalPlayer)
-		if not meuRoot then return end
+		local myChar = LocalPlayer.Character
+		local myRoot = getRootSync(myChar)
+		local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+		if not myRoot or not myHum or myHum.Health <= 0 then return end
 
-		local cfOrigem = meuRoot.CFrame
+		local alvoRoot = targetRoot or findClosestTarget(myChar, myRoot)
+		if not alvoRoot then return end
+
 		executando = true
 		reverseVoidAtivoFlag = true
 		ultimoDisparo = agora
 		ultimoUsoGrabProprio = agora
+		updTriggerUI(true)
 
-		task.delay(0.95, function()
+		setNoClipTemporario(myChar, true, noClipCache)
+		limparFisicaCompleta(myChar)
+		dispararRemotesGrab(alvoRoot)
+
+		puxarParaVoidTemporario(myChar, myHum, myRoot, CFG_VOID_TRIGGER.VoidY, CFG_VOID_TRIGGER.HoldTime, function()
 			ultimoUsoGrabProprio = os.clock()
 			executando = false
 			reverseVoidAtivoFlag = false
-		end)
-
-		local posVoid = calcularPosVoid(meuRoot.Position)
-		pcall(function()
-			if meuHum and meuHum.Sit then meuHum.Sit = false end
-			limparVelocidade(meuRoot)
-			meuRoot.CFrame = CFrame.new(posVoid)
-		end)
-
-		task.delay(CFG_REV.TEMPO_NO_VOID, function()
-			ultimoUsoGrabProprio = os.clock()
-			puxarParaOrigem(cfOrigem, 8, 0.015)
-
-			local _, rCheck = getCharRootHum(LocalPlayer)
-			if rCheck and rCheck.Position.Y < (cfOrigem.Position.Y - 12) then
-				puxarParaOrigem(cfOrigem, 8, 0.015)
-			end
-
-			ultimoUsoGrabProprio = os.clock()
-			executando = false
-			reverseVoidAtivoFlag = false
+			updTriggerUI(false)
 		end)
 	end
 
-	local function updReverseVoidUI()
-		S.voidGrab = reverseAtivo
-		if UI.btnVoidGrab then
-			UI.btnVoidGrab.Text = reverseAtivo and "Void Grab (H): ON" or "Void Grab (H): OFF"
-			UI.btnVoidGrab.BackgroundColor3 = reverseAtivo and CFG.ROXO_ON or CFG.CINZA
-		end
+	setReverseVoid = function()
+		dispararReverseVoid(nil)
 	end
-
-	setReverseVoid = function(on)
-		reverseAtivo = not not on
-		if not reverseAtivo then
-			executando = false
-			reverseVoidAtivoFlag = false
-		end
-		updReverseVoidUI()
-	end
-
-	RunService.Heartbeat:Connect(function()
-		if executando or not reverseAtivo then return end
-		local ch, root, hum = getCharRootHum(LocalPlayer)
-		if not root or not hum then return end
-		if pegouAlvoNoGrab(ch) then
-			dispararReverseVoid()
-		end
-	end)
-
-	local function monitorarCharacter(ch)
-		if not ch then return end
-		ch.DescendantAdded:Connect(function(desc)
-			if not reverseAtivo or executando then return end
-			if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("Motor6D") or desc:IsA("RigidConstraint") or desc:IsA("AlignPosition") or desc:IsA("BodyPosition") or desc:IsA("LinearVelocity") then
-				task.wait(0.01)
-				if reverseAtivo and not executando and pegouAlvoNoGrab(ch) then
-					dispararReverseVoid()
-					return
-				end
-				task.wait(0.03)
-				if reverseAtivo and not executando and pegouAlvoNoGrab(ch) then
-					dispararReverseVoid()
-				end
-			end
-		end)
-	end
-
-	if LocalPlayer.Character then
-		monitorarCharacter(LocalPlayer.Character)
-	end
-	LocalPlayer.CharacterAdded:Connect(monitorarCharacter)
 
 	UserInputService.InputBegan:Connect(function(inp, gp)
 		if gp or UserInputService:GetFocusedTextBox() then return end
-		if inp.KeyCode == CFG_REV.TECLA_TOGGLE then
-			setReverseVoid(not reverseAtivo)
-		elseif inp.KeyCode == CFG_REV.TECLA_TESTE_MANUAL then
-			ultimoUsoGrabProprio = os.clock()
-			dispararReverseVoid()
+		if inp.KeyCode == CFG_VOID_TRIGGER.TECLA_GATILHO then
+			dispararReverseVoid(nil)
 		end
 	end)
 
-	task.defer(updReverseVoidUI)
+	task.defer(function() updTriggerUI(false) end)
 end
 
 do
@@ -2457,7 +2468,7 @@ local function criarPainel()
 	mkSec(cGrab, "GRAB E VOID", 8)
 	local bGrabAssist = mkBtn(cGrab, S.grabAssist and "Grab (G): ON" or "Grab (G): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA
 	local bSpamGrab = mkBtn(cGrab, S.spamGrab and "Spam Grab: ON" or "Spam Grab: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bSpamGrab.BackgroundColor3 = S.spamGrab and CFG.ROXO_ON or CFG.CINZA
-	local bVoidGrab = mkBtn(cGrab, S.voidGrab and "Void Grab (H): ON" or "Void Grab (H): OFF", UDim2.new(0, 12, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bVoidGrab.BackgroundColor3 = S.voidGrab and CFG.ROXO_ON or CFG.CINZA
+	local bVoidGrab = mkBtn(cGrab, "Void Grab (H): Gatilho", UDim2.new(0, 12, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bVoidGrab.BackgroundColor3 = CFG.CINZA
 	local bAntiVoid = mkBtn(cGrab, S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF", UDim2.new(0.5, 3, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA
 	local slGrabDist = mkSlider(cGrab, "Alcance Grab: ", 98, 1, 100, S.grabDist, function(v) S.grabDist = v end)
 	local slGrabPull = mkSlider(cGrab, "Distância Puxar: ", 140, 1, 100, S.grabPullDist, function(v) S.grabPullDist = v end)
@@ -2635,7 +2646,7 @@ local function criarPainel()
 	bCost.MouseButton1Click:Connect(function() S.backCostas = not S.backCostas; bCost.Text = S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF"; bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA end)
 	bGrabAssist.MouseButton1Click:Connect(function() S.grabAssist = not S.grabAssist; bGrabAssist.Text = S.grabAssist and "Grab (G): ON" or "Grab (G): OFF"; bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA end)
 	bSpamGrab.MouseButton1Click:Connect(function() setSpamGrab(not S.spamGrab) end)
-	bVoidGrab.MouseButton1Click:Connect(function() if setReverseVoid then setReverseVoid(not S.voidGrab) end end)
+	bVoidGrab.MouseButton1Click:Connect(function() if dispararReverseVoid then dispararReverseVoid(nil) end end)
 	bAntiVoid.MouseButton1Click:Connect(function() S.antiVoid = not S.antiVoid; bAntiVoid.Text = S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF"; bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA end)
 	bRag.MouseButton1Click:Connect(function() S.antiRag = not S.antiRag; bRag.Text = S.antiRag and "Anti-Ragdoll: ON" or "Anti-Ragdoll: OFF"; bRag.BackgroundColor3 = S.antiRag and CFG.ROXO_ON or CFG.CINZA end)
 	bGrab.MouseButton1Click:Connect(function() S.antiGrab = not S.antiGrab; bGrab.Text = S.antiGrab and "Anti Grab Rag: ON" or "Anti Grab Rag: OFF"; bGrab.BackgroundColor3 = S.antiGrab and CFG.ROXO_ON or CFG.CINZA end)
