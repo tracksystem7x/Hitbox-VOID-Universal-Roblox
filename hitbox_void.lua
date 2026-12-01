@@ -17,6 +17,10 @@ local LocalPlayer = Players.LocalPlayer
 
 local CF_RETORNO_FIXO = CFrame.new(120.32, 4.25, -51.51) * CFrame.fromEulerAnglesYXZ(0, math.rad(147), 0)
 
+local function estaDigitando()
+	return UserInputService:GetFocusedTextBox() ~= nil
+end
+
 local GrabRemote = (function()
 	local ok, rem = pcall(function()
 		local pkgs = ReplicatedStorage:WaitForChild("Packages", 5)
@@ -56,6 +60,9 @@ local CFG = {
 	ParallelThreads = 4,
 	MARGEM_TROCA = 9999,
 	FIRMEZA_GIRO = 1.0,
+	LOCK_SMOOTH_MIN = 0,
+	LOCK_SMOOTH_MAX = 100,
+	LOCK_SMOOTH_DEF = 25,
 	ORBITAR = false,
 	DIST_COSTAS = 3.2,
 	DIST_MAX_COSTAS = 45,
@@ -96,27 +103,30 @@ local CFG = {
 	ROXO_ON = Color3.fromRGB(112, 38, 224),
 
 	PAINEL_W = 426,
-	PAINEL_H = 656,
-	POS_PAINEL = UDim2.new(1, -444, 1, -670),
+	PAINEL_H = 678,
+	POS_PAINEL = UDim2.new(1, -444, 1, -692),
 	ESP_MAX_DIST = 350,
 }
 
 local S = {
 	ativo = false,
 	lockOn = true,
+	lockSmooth = CFG.LOCK_SMOOTH_DEF,
+	focarPrimeiroGolpe = false,
+	alvoPrimeiroGolpe = nil,
 	pvpLoop = false,
 	backCostas = false,
 	grabAssist = true,
 	spamGrab = false,
 	voidGrab = false,
 	antiVoid = true,
-	voidBgAnim = true,
 	grabDist = math.clamp(math.floor((CFG.DIST_GRAB_ASSIST or 70) + 0.5), 1, 100),
 	grabPullDist = math.clamp(math.floor((CFG.GRAB_PUXAR_DIST or 28) + 0.5), 1, 100),
 	antiRag = EH_HIGHSCHOOL_RP and true or false,
 	antiGrab = EH_HIGHSCHOOL_RP and true or false,
 	deathTp = false,
 	noSlow = false,
+	mouseLivre = false,
 	ka = false,
 	fighting = false,
 	noAnim = false,
@@ -172,7 +182,6 @@ local spamFrameConn = nil
 local reverseVoidAtivoFlag = false
 local ultimoUsoGrabProprio = 0
 local UI = {}
-local voidAnimUpdater = nil
 
 local parentGui = (function()
 	local ok, res = pcall(function()
@@ -280,6 +289,40 @@ local function updFightUI()
 	if UI.btnFight then
 		UI.btnFight.Text = S.fighting and "Combate: ON" or "Combate: OFF"
 		UI.btnFight.BackgroundColor3 = S.fighting and CFG.ROXO_ON or CFG.CINZA
+	end
+end
+
+local function updMouseLivreUI()
+	if UI.btnMouseLivre then
+		UI.btnMouseLivre.Text = S.mouseLivre and "Mouse Livre: ON" or "Mouse Livre: OFF"
+		UI.btnMouseLivre.BackgroundColor3 = S.mouseLivre and CFG.ROXO_ON or CFG.CINZA
+	end
+end
+
+local function aplMouseLivre()
+	if not S.mouseLivre or estaDigitando() then return end
+	pcall(function()
+		local rmbSegurado = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		if rmbSegurado then
+			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCurrentPosition then
+				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+			end
+		else
+			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+				UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			end
+		end
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+	end)
+end
+
+local function setMouseLivre(on)
+	S.mouseLivre = not not on
+	updMouseLivreUI()
+	if S.mouseLivre then
+		aplMouseLivre()
 	end
 end
 
@@ -700,6 +743,7 @@ local function syncCamInv(hum, pos)
 end
 
 local function getMovePlano()
+	if estaDigitando() then return Vector3.zero end
 	local dir = Vector3.zero
 	local cam = workspace.CurrentCamera
 	if cam then
@@ -707,12 +751,10 @@ local function getMovePlano()
 		local r = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
 		f = f.Magnitude > 0.001 and f.Unit or Vector3.new(0, 0, -1)
 		r = r.Magnitude > 0.001 and r.Unit or Vector3.new(1, 0, 0)
-		if not UserInputService:GetFocusedTextBox() then
-			if UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up) then dir += f end
-			if UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then dir -= f end
-			if UserInputService:IsKeyDown(Enum.KeyCode.D) or UserInputService:IsKeyDown(Enum.KeyCode.Right) then dir += r end
-			if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then dir -= r end
-		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up) then dir += f end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then dir -= f end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) or UserInputService:IsKeyDown(Enum.KeyCode.Right) then dir += r end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then dir -= r end
 	end
 	if dir.Magnitude <= 0.01 then
 		local ch = LocalPlayer.Character
@@ -763,7 +805,7 @@ local function updInv(dt, now)
 		local _, y, _ = root.CFrame:ToEulerAnglesYXZ()
 		S.yawInv = y
 	end
-	if dt and dt > 0 then
+	if dt and dt > 0 and not estaDigitando() then
 		local vh = CFG.WS_BASE + (S.speedOn and math.min(24, math.max(0, S.speedVal - 1)) or 0)
 		local p = getMovePlano()
 		if p.Magnitude > 0.01 then
@@ -831,6 +873,21 @@ local function applyExtendedRange()
 	end)
 end
 
+local function setFocarPrimeiroGolpe(on)
+	S.focarPrimeiroGolpe = not not on
+	if not S.focarPrimeiroGolpe then
+		S.alvoPrimeiroGolpe = nil
+		if not S.pvpLoop then
+			S.alvoTrava = nil
+		end
+		if syncHitMarc then pcall(syncHitMarc) end
+	end
+	if UI.btnRetaliate then
+		UI.btnRetaliate.Text = S.focarPrimeiroGolpe and "Focar 1º Golpe: ON" or "Focar 1º Golpe: OFF"
+		UI.btnRetaliate.BackgroundColor3 = S.focarPrimeiroGolpe and CFG.ROXO_ON or CFG.CINZA
+	end
+end
+
 local function regMorte(ch)
 	if mortaVida then return end
 	local tc = ch or LocalPlayer.Character
@@ -853,7 +910,7 @@ local function monMorte(ch)
 end
 
 local function recQueda(nc)
-	S.alvo, S.alvoPvp, S.alvoKa, S.alvoTrava, S.alvoGrabTravado, S.posInv, S.cacheChar = nil, nil, nil, nil, nil, nil, nil
+	S.alvo, S.alvoPvp, S.alvoKa, S.alvoTrava, S.alvoGrabTravado, S.alvoPrimeiroGolpe, S.posInv, S.cacheChar = nil, nil, nil, nil, nil, nil, nil, nil
 	S.tJanelaGrab = 0
 	destAnc()
 	limpSnapInv()
@@ -863,6 +920,7 @@ local function recQueda(nc)
 	updKaUI(S.ka)
 	updInvUI(S.inv)
 	updFightUI()
+	updMouseLivreUI()
 	task.spawn(function()
 		local h = nc:FindFirstChildOfClass("Humanoid") or nc:WaitForChild("Humanoid", 5)
 		if h then
@@ -991,6 +1049,7 @@ local function aplAntiGrab()
 end
 
 local function getDirCf(h)
+	if estaDigitando() then return Vector3.zero end
 	local d = h and h.MoveDirection or Vector3.zero
 	local pl = Vector3.new(d.X, 0, d.Z)
 	if pl.Magnitude > 0.01 then return pl.Unit end
@@ -1017,7 +1076,7 @@ local function restWs()
 end
 
 local function passoCf(r, h, dt)
-	if h and h.Sit then return end
+	if estaDigitando() or (h and h.Sit) then return end
 	local d = getDirCf(h)
 	if d.Magnitude <= 0.01 then return end
 	pcall(function()
@@ -1028,7 +1087,10 @@ end
 
 local function aplSpeed(dt)
 	if S.inv or not S.speedOn then restWs(); return end
-	if UserInputService:GetFocusedTextBox() then return end
+	if estaDigitando() then
+		restWs()
+		return
+	end
 	local _, r, h = getCR(LocalPlayer)
 	if not r or not h then return end
 	local m = CFG.MODOS_SPEED[S.speedIdx] or "CFrame"
@@ -1096,21 +1158,41 @@ local function normAng(a)
 	return a
 end
 
-local function maisProx(mr, rMax, extra)
-	local best, md = nil, rMax
+local function getFatorSuavizacaoLock(dt)
+	local smoothPct = math.clamp(tonumber(S.lockSmooth) or 0, CFG.LOCK_SMOOTH_MIN, CFG.LOCK_SMOOTH_MAX)
+	if smoothPct <= 0 then
+		return math.clamp(CFG.FIRMEZA_GIRO, 0.05, 1)
+	end
+	local tNorm = smoothPct / math.max(CFG.LOCK_SMOOTH_MAX, 1)
+	local taxa = (65 * ((1 - tNorm) ^ 2.15)) + 3.2
+	local step = math.clamp(1 - math.exp(-taxa * math.clamp(dt or 0.016, 0.001, 0.08)), 0.02, 1)
+	return step * math.clamp(CFG.FIRMEZA_GIRO, 0.05, 1)
+end
+
+local function maisProxDePos(orig, rMax, extra)
+	local bestRoot, bestPlr, md = nil, nil, rMax
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if elegivel(plr) and (not extra or extra(plr)) then
-			local _, r = getCR(plr)
-			if r then
-				local d = (r.Position - mr.Position).Magnitude
-				if d <= rMax and d > 0.1 and d < md then md = d; best = r end
+			local ch, r, h = getCR(plr)
+			if ch and r and r.Parent and h and h.Health > 0 then
+				local d = (r.Position - orig).Magnitude
+				if d <= rMax and d > 0.05 and d < md then
+					md = d
+					bestRoot = r
+					bestPlr = plr
+				end
 			end
 		end
 	end
+	return bestRoot, bestPlr, md
+end
+
+local function maisProx(mr, rMax, extra)
+	local best, _, md = maisProxDePos(mr.Position, rMax, extra)
 	return best, md
 end
 
-local function validarAlvoTrava(plr, orig, rMax)
+local function validarAlvoTravado(plr, orig, rMax)
 	if not plr or plr.Parent ~= Players or not elegivel(plr) then
 		return nil, nil
 	end
@@ -1119,74 +1201,102 @@ local function validarAlvoTrava(plr, orig, rMax)
 		return nil, nil
 	end
 	local d = (r.Position - orig).Magnitude
-	local limiteQuebra = rMax + (CFG.MARGEM_KA or 25)
+	local limiteQuebra = rMax + (CFG.MARGEM_KA or 25) + 40
 	if d > limiteQuebra or d <= 0.05 then
 		return nil, nil
 	end
 	return r, d
 end
 
+local function registrarPrimeiroGolpeNoAlvo(orig, rMax, alvoSugerido)
+	local alvoEscolhido = nil
+	if alvoSugerido and alvoSugerido.Parent == Players and elegivel(alvoSugerido) then
+		if validarAlvoTravado(alvoSugerido, orig, rMax) then
+			alvoEscolhido = alvoSugerido
+		end
+	end
+	if not alvoEscolhido then
+		local _, bestPlr = maisProxDePos(orig, rMax)
+		alvoEscolhido = bestPlr
+	end
+	if alvoEscolhido then
+		if S.focarPrimeiroGolpe then
+			S.alvoPrimeiroGolpe = alvoEscolhido
+		end
+		if S.pvpLoop then
+			S.alvoPvp = alvoEscolhido
+		end
+		S.alvoTrava = alvoEscolhido
+		S.alvoKa = alvoEscolhido
+		local _, rBest = getCR(alvoEscolhido)
+		S.alvo = rBest
+		if syncHitMarc then pcall(syncHitMarc) end
+		return alvoEscolhido
+	end
+	return nil
+end
+
 local function obterOuTravarAlvo(orig, rMax)
-	if S.alvoTrava then
-		local r, d = validarAlvoTrava(S.alvoTrava, orig, rMax)
-		if r then
-			S.alvoKa = S.alvoTrava
-			S.alvo = r
-			return r, S.alvoTrava, d
-		end
-		limparAlvoTrava()
-	end
-
-	local bestR, bestP, bestD = nil, nil, math.huge
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if elegivel(plr) then
-			local ch, r, h = getCR(plr)
-			if ch and r and r.Parent and h and h.Health > 0 then
-				local d = (r.Position - orig).Magnitude
-				if d <= rMax and d > 0.05 and d < bestD then
-					bestD = d
-					bestR = r
-					bestP = plr
-				end
-			end
-		end
-	end
-
-	if bestP and bestR then
-		S.alvoTrava = bestP
+	local alvoFixo = S.alvoPrimeiroGolpe or (S.pvpLoop and S.alvoPvp) or nil
+	if not S.focarPrimeiroGolpe and not S.pvpLoop then
+		S.alvoPrimeiroGolpe = nil
+		S.alvoTrava = nil
+		local bestR, bestP, bestD = maisProxDePos(orig, rMax)
 		S.alvoKa = bestP
 		S.alvo = bestR
 		return bestR, bestP, bestD
 	end
 
-	return nil, nil, nil
+	if alvoFixo then
+		local rG, dG = validarAlvoTravado(alvoFixo, orig, rMax)
+		if rG then
+			S.alvoTrava = alvoFixo
+			S.alvoKa = alvoFixo
+			if S.pvpLoop then S.alvoPvp = alvoFixo end
+			if S.focarPrimeiroGolpe then S.alvoPrimeiroGolpe = alvoFixo end
+			S.alvo = rG
+			return rG, alvoFixo, dG
+		end
+		if S.alvoPrimeiroGolpe == alvoFixo then S.alvoPrimeiroGolpe = nil end
+		if S.alvoPvp == alvoFixo then S.alvoPvp = nil end
+		if S.alvoTrava == alvoFixo then S.alvoTrava = nil end
+	end
+
+	local bestR, bestP, bestD = maisProxDePos(orig, rMax)
+	S.alvoKa = bestP
+	S.alvo = bestR
+	return bestR, bestP, bestD
 end
 
 local function cancPvp()
-	S.alvoPvp, S.alvo, S.alvoTrava, S.alvoKa, S.tJanelaHit = nil, nil, nil, nil, 0
+	S.alvoPvp, S.alvo, S.alvoTrava, S.alvoKa, S.alvoPrimeiroGolpe, S.tJanelaHit = nil, nil, nil, nil, nil, 0
 	if syncHitMarc then pcall(syncHitMarc) end
 end
 
 local function raioHitReg()
-	local r = CFG.DIST_MAX + 10
-	return S.hitOn and math.max(r, S.hitSize + 14) or r
+	local r = CFG.DIST_MAX + 12
+	return S.hitOn and math.max(r, S.hitSize + 16) or r
 end
 
 local function regPvpHit()
 	if not S.pvpLoop then return nil end
 	local _, mr = getCR(LocalPlayer)
 	if not mr then return nil end
-	if S.alvoPvp and S.alvoPvp.Parent == Players and elegivel(S.alvoPvp) then
-		local _, ra, ha = getCR(S.alvoPvp)
-		if ra and ha and ha.Health > 0 then
-			S.alvoTrava = S.alvoPvp
-			S.alvoKa = S.alvoPvp
-			S.alvo = ra
-			return S.alvoPvp
-		end
-		S.alvoPvp = nil
-	end
+	local orig = (S.inv and S.posInv) or mr.Position
 	local rh = raioHitReg()
+
+	local alvoAtual = S.alvoPvp or S.alvoPrimeiroGolpe
+	if alvoAtual then
+		local rG = validarAlvoTravado(alvoAtual, orig, rh)
+		if rG then
+			S.alvoPvp, S.alvoTrava, S.alvoKa, S.alvo = alvoAtual, alvoAtual, alvoAtual, rG
+			if S.focarPrimeiroGolpe then S.alvoPrimeiroGolpe = alvoAtual end
+			return alvoAtual
+		end
+		if S.alvoPvp == alvoAtual then S.alvoPvp = nil end
+		if S.alvoPrimeiroGolpe == alvoAtual then S.alvoPrimeiroGolpe = nil end
+	end
+
 	local lp = Vector3.new(mr.CFrame.LookVector.X, 0, mr.CFrame.LookVector.Z)
 	lp = lp.Magnitude > 0.001 and lp.Unit or Vector3.zero
 	local best, ms = nil, math.huge
@@ -1194,7 +1304,7 @@ local function regPvpHit()
 		if elegivel(plr) then
 			local _, r, h = getCR(plr)
 			if r and h and h.Health > 0 then
-				local dl = r.Position - mr.Position
+				local dl = r.Position - orig
 				local dist = dl.Magnitude
 				if dist <= rh and dist > 0.1 then
 					local pen = 0
@@ -1212,6 +1322,9 @@ local function regPvpHit()
 	end
 	if best then
 		local _, rb = getCR(best)
+		if S.focarPrimeiroGolpe then
+			S.alvoPrimeiroGolpe = best
+		end
 		S.alvoPvp, S.alvoTrava, S.alvoKa, S.alvo, S.tJanelaHit = best, best, best, rb, 0
 		if syncHitMarc then pcall(syncHitMarc) end
 	end
@@ -1220,30 +1333,47 @@ end
 
 local function getPvpAlvo(mr)
 	if not S.pvpLoop or not mr then S.alvoPvp = nil; return nil, nil, false end
-	if not (S.alvoPvp and S.alvoPvp.Parent == Players and elegivel(S.alvoPvp)) then S.alvoPvp = nil; return nil, nil, false end
-	local _, ra, ha = getCR(S.alvoPvp)
-	if not (ra and ha and ha.Health > 0) then
-		S.alvoPvp = nil
-		if S.alvoTrava == S.alvoPvp then limparAlvoTrava() end
-		if syncHitMarc then pcall(syncHitMarc) end
-		return nil, nil, false
-	end
-	local dist = (ra.Position - mr.Position).Magnitude
+	local orig = (S.inv and S.posInv) or mr.Position
 	local mEx = S.hitOn and (S.hitSize * 0.5) or 0
-	S.alvoTrava = S.alvoPvp
-	S.alvoKa = S.alvoPvp
-	S.alvo = ra
-	return ra, S.alvoPvp, (dist <= (raioHitReg() + mEx + 25) and dist > 0.1)
+	local lim = raioHitReg() + mEx + 35
+
+	if S.alvoPvp and S.alvoPvp.Parent == Players and elegivel(S.alvoPvp) then
+		local ra, da = validarAlvoTravado(S.alvoPvp, orig, lim)
+		if ra and da and da > 0.1 then
+			S.alvoKa = S.alvoPvp
+			S.alvoTrava = S.alvoPvp
+			S.alvo = ra
+			return ra, S.alvoPvp, true
+		end
+		S.alvoPvp = nil
+		if syncHitMarc then pcall(syncHitMarc) end
+	end
+
+	if S.focarPrimeiroGolpe and S.alvoPrimeiroGolpe then
+		local rG, dG = validarAlvoTravado(S.alvoPrimeiroGolpe, orig, lim)
+		if rG and dG and dG > 0.1 then
+			S.alvoPvp = S.alvoPrimeiroGolpe
+			S.alvoTrava = S.alvoPrimeiroGolpe
+			S.alvoKa = S.alvoPrimeiroGolpe
+			S.alvo = rG
+			return rG, S.alvoPrimeiroGolpe, true
+		end
+		S.alvoPrimeiroGolpe = nil
+	end
+
+	return nil, nil, false
 end
 
 local function getAlvoAtivoConsistente(mr, rMax)
 	if not mr then return nil, nil end
+	local orig = (S.inv and S.posInv) or mr.Position
 	if S.pvpLoop then
 		local rl, pl, ok = getPvpAlvo(mr)
 		if rl and pl and ok then return rl, pl end
-		return nil, nil
+		if S.alvoPvp == nil then
+			return nil, nil
+		end
 	end
-	local orig = (S.inv and S.posInv) or mr.Position
 	return obterOuTravarAlvo(orig, rMax)
 end
 
@@ -1254,7 +1384,7 @@ local function getAlvoIsolamentoAtual()
 	if not mr then return nil end
 	local rMax = math.max(CFG.DIST_KA or 32, CFG.DIST_MAX or 22, S.hitOn and (S.hitSize + 10) or 0)
 	local _, plr = getAlvoAtivoConsistente(mr, rMax)
-	return plr or S.alvoTrava or S.alvoPvp or S.alvoKa
+	return plr or S.alvoPrimeiroGolpe or S.alvoPvp or S.alvoKa
 end
 
 local function restZeroRoot(part)
@@ -1268,7 +1398,6 @@ local function restZeroRoot(part)
 	zeroedOutrosRoot[part] = nil
 end
 
--- Restaura qualquer Root de outros jogadores sem alterar física/tamanho deles (evita travar no ar)
 local function aplicarIsolamentoFoco()
 	for part in pairs(zeroedOutrosRoot) do
 		restZeroRoot(part)
@@ -1292,17 +1421,9 @@ local function escolherAlvoGrab(mr, rMax, candPreferido)
 		if ra then return ra, candPreferido, d end
 	end
 
-	for _, cand in ipairs({ S.alvoTrava, S.alvoPvp, S.alvoKa }) do
-		local ra, d = validarPlr(cand)
-		if ra then return ra, cand, d end
-	end
-	if S.alvo and S.alvo.Parent then
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Character and S.alvo:IsDescendantOf(plr.Character) then
-				local ra, d = validarPlr(plr)
-				if ra then return ra, plr, d end
-			end
-		end
+	if S.focarPrimeiroGolpe and S.alvoPrimeiroGolpe then
+		local ra, d = validarPlr(S.alvoPrimeiroGolpe)
+		if ra then return ra, S.alvoPrimeiroGolpe, d end
 	end
 
 	if temFocus() then
@@ -1322,6 +1443,14 @@ local function escolherAlvoGrab(mr, rMax, candPreferido)
 		if ra and d < bestD then bestD = d; bestR = ra; bestP = plr end
 	end
 	return bestR, bestP, bestD
+end
+
+local function dispararGrabRemoto()
+	if GrabRemote then
+		pcall(function()
+			GrabRemote:InvokeServer()
+		end)
+	end
 end
 
 local function aplGrabAssist(forcarNovoAlvo, moverPosicao)
@@ -1369,14 +1498,6 @@ local function aplGrabAssist(forcarNovoAlvo, moverPosicao)
 	end)
 end
 
-local function dispararGrabRemoto()
-	if GrabRemote then
-		pcall(function()
-			GrabRemote:InvokeServer()
-		end)
-	end
-end
-
 local function stopSpamGrab()
 	S.spamGrab = false
 	spamToken += 1
@@ -1419,7 +1540,6 @@ local function startSpamGrab()
 			end
 			return
 		end
-		if UserInputService:GetFocusedTextBox() then return end
 		for _ = 1, (CFG.GrabsPerFrame or 10) do
 			task.spawn(dispararGrabRemoto)
 		end
@@ -1429,9 +1549,7 @@ local function startSpamGrab()
 		task.spawn(function()
 			while S.spamGrab and myToken == spamToken do
 				if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then break end
-				if not UserInputService:GetFocusedTextBox() then
-					pcall(dispararGrabRemoto)
-				end
+				pcall(dispararGrabRemoto)
 				task.wait()
 			end
 		end)
@@ -1446,7 +1564,6 @@ local function setSpamGrab(on)
 	end
 end
 
-local setReverseVoid
 local dispararReverseVoid
 do
 	local CFG_VOID_CLEAN = {
@@ -1624,13 +1741,9 @@ do
 		end)
 	end
 
-	setReverseVoid = function()
-		dispararReverseVoid()
-	end
-
 	UserInputService.InputBegan:Connect(function(inp, gp)
 		if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then return end
-		if gp or UserInputService:GetFocusedTextBox() then return end
+		if gp or estaDigitando() then return end
 		if inp.KeyCode == CFG_VOID_CLEAN.TECLA_GATILHO then
 			dispararReverseVoid()
 		end
@@ -1697,7 +1810,7 @@ do
 end
 
 local function desviarAmg(mr)
-	if not mr or S.inv or S.alvoTrava or (S.ativo and S.lockOn) or UserInputService:GetFocusedTextBox() then return end
+	if not mr or S.inv or (S.focarPrimeiroGolpe and S.alvoPrimeiroGolpe) or (S.pvpLoop and S.alvoPvp) or (S.ativo and S.lockOn) then return end
 	local lp = Vector3.new(mr.CFrame.LookVector.X, 0, mr.CFrame.LookVector.Z)
 	if lp.Magnitude < 0.001 then return end
 	lp = lp.Unit
@@ -1722,12 +1835,11 @@ end
 
 local function getAlvoKa(mr, rMax)
 	if not mr or not S.ka then return nil, nil end
-	local alvoRoot, alvoPlr = getAlvoAtivoConsistente(mr, rMax)
-	return alvoRoot, alvoPlr
+	return getAlvoAtivoConsistente(mr, rMax)
 end
 
 local function aplCostas()
-	if not S.backCostas or S.inv or UserInputService:GetFocusedTextBox() then return end
+	if not S.backCostas or S.inv then return end
 	local _, mr, h = getCR(LocalPlayer)
 	if not mr or (h and h.Sit) then return end
 	local ir = maisProx(mr, CFG.DIST_MAX_COSTAS, elegBack)
@@ -1751,7 +1863,6 @@ end
 
 local function clkRapido(tokenEsperado)
 	if tokenEsperado ~= nil and (not S.ka or tokenEsperado ~= kaToken) then return end
-	if UserInputService:GetFocusedTextBox() then return end
 	ignHit = true
 	pcall(function()
 		local pos = UserInputService:GetMouseLocation()
@@ -1761,7 +1872,7 @@ local function clkRapido(tokenEsperado)
 	ignHit = false
 end
 
-local function pulsoAtk(ch, mr, now, atTool, tokenEsperado, alvoRoot)
+local function pulsoAtk(ch, mr, now, atTool, tokenEsperado, alvoRoot, alvoPlr, dt)
 	if tokenEsperado ~= nil and (not S.ka or tokenEsperado ~= kaToken) then return end
 	local h = ch and ch:FindFirstChildOfClass("Humanoid")
 	if S.inv and mr then travarInv(ch, mr, h) end
@@ -1770,7 +1881,8 @@ local function pulsoAtk(ch, mr, now, atTool, tokenEsperado, alvoRoot)
 		local dx, dz = alvoRoot.Position.X - mr.Position.X, alvoRoot.Position.Z - mr.Position.Z
 		if (dx * dx + dz * dz) > 0.0025 then
 			local _, ya, _ = mr.CFrame:ToEulerAnglesYXZ()
-			mr.CFrame = CFrame.new(mr.Position) * CFrame.fromEulerAnglesYXZ(0, ya + (normAng(math.atan2(-dx, -dz) - ya) * math.clamp(CFG.FIRMEZA_GIRO, 0.05, 1)), 0)
+			local fator = getFatorSuavizacaoLock(dt)
+			mr.CFrame = CFrame.new(mr.Position) * CFrame.fromEulerAnglesYXZ(0, ya + (normAng(math.atan2(-dx, -dz) - ya) * fator), 0)
 		end
 	elseif mr and not S.pvpLoop and not S.inv then
 		desviarAmg(mr)
@@ -1783,11 +1895,17 @@ local function pulsoAtk(ch, mr, now, atTool, tokenEsperado, alvoRoot)
 		end
 	end
 	clkRapido(tokenEsperado)
+	if alvoPlr and ((S.focarPrimeiroGolpe and not S.alvoPrimeiroGolpe) or (S.pvpLoop and not S.alvoPvp)) then
+		local orig = (S.inv and S.posInv) or (mr and mr.Position)
+		if orig then
+			registrarPrimeiroGolpeNoAlvo(orig, math.max(CFG.DIST_KA or 32, CFG.DIST_MAX or 22), alvoPlr)
+		end
+	end
 	if S.inv and mr then travarInv(ch, mr, h) end
 end
 
-local function procKa(now)
-	if not S.ka or UserInputService:GetFocusedTextBox() then
+local function procKa(now, dt)
+	if not S.ka then
 		S.alvoKa = nil
 		return false
 	end
@@ -1801,7 +1919,7 @@ local function procKa(now)
 	if not ch or not mr then S.alvoKa = nil; return false end
 	if S.inv then travarInv(ch, mr, h) end
 	local rEf = S.hitOn and math.max(CFG.DIST_KA, S.hitSize + 6) or (CFG.DIST_KA + (S.inv and 16 or 0))
-	local alvo = getAlvoKa(mr, rEf)
+	local alvo, alvoPlr = getAlvoKa(mr, rEf)
 	if not alvo or not S.ka or myKaToken ~= kaToken then
 		pulsoAte, yawAntes, yawPulso = 0, nil, nil
 		if S.inv then travarInv(ch, mr, h) end
@@ -1821,29 +1939,29 @@ local function procKa(now)
 	local raj = S.inv and CFG.RAJADA_KA_INV or CFG.RAJADA_KA_NORM
 	for i = 1, raj do
 		if not S.ka or myKaToken ~= kaToken then break end
-		pulsoAtk(ch, mr, now, i == 1, myKaToken, alvo)
+		pulsoAtk(ch, mr, now, i == 1, myKaToken, alvo, alvoPlr, dt)
 	end
 	if S.inv then travarInv(ch, mr, h) end
 	return true
 end
 
-local function procClk(now, kaAtk)
+local function procClk(now, kaAtk, dt)
 	if kaAtk then
 		if S.inv then local c, r, h = getCR(LocalPlayer); if c and r then travarInv(c, r, h) end end
 		return
 	end
 	local on = S.ativo
 	if getgenv and getgenv().UniversalTargetLockActive ~= nil then on = getgenv().UniversalTargetLockActive end
-	if not on or not CFG.AUTOCLICK_JUNTO or UserInputService:GetFocusedTextBox() then return end
+	if not on or not CFG.AUTOCLICK_JUNTO then return end
 	local delay = S.inv and CFG.DELAY_CLK_INV or CFG.DELAY_CLK_NORM
 	if (now - S.tClk) < delay then return end
 	local ch, mr, h = getCR(LocalPlayer)
 	if mr and temAlvoClk(mr) then
 		local raio = CFG.DIST_MAX + (S.inv and 16 or 0)
 		if S.hitOn and (S.hitSize + 6) > raio then raio = S.hitSize + 6 end
-		local alvoRoot = getAlvoAtivoConsistente(mr, raio)
+		local alvoRoot, alvoPlr = getAlvoAtivoConsistente(mr, raio)
 		S.tClk = now
-		pulsoAtk(ch, mr, now, true, nil, alvoRoot)
+		pulsoAtk(ch, mr, now, true, nil, alvoRoot, alvoPlr, dt)
 		if S.inv then travarInv(ch, mr, h) end
 	end
 end
@@ -2055,7 +2173,7 @@ do
 					local o = garEspPlr(plr, ch, ad)
 					if o then
 						local isA = ehAmg(plr)
-						local isF = (not isA) and (S.alvoTrava == plr or (temFocus() and ehFocus(plr)))
+						local isF = (not isA) and ((S.focarPrimeiroGolpe and S.alvoPrimeiroGolpe == plr) or (S.pvpLoop and S.alvoPvp == plr) or (temFocus() and ehFocus(plr)))
 						local corT = isA and Color3.fromRGB(65, 235, 115) or (isF and CFG.ROXO or Color3.fromRGB(245, 245, 255))
 						if o.bb then
 							o.bb.Enabled = (S.espName or S.espHp)
@@ -2182,10 +2300,20 @@ local function mkBox(p, ph, pos, alt)
 	return bx
 end
 
+local function formatarRotuloValor(rot, val)
+	if rot == "Suavização Lock: " then
+		if val <= 0 then
+			return rot .. "0% (Instantâneo)"
+		end
+		return rot .. tostring(val) .. "%"
+	end
+	return rot .. tostring(val)
+end
+
 local function mkSlider(p, rot, y, mn, mx, ini, fn)
 	local lbl = Instance.new("TextLabel")
 	lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -24, 0, 15), UDim2.new(0, 12, 0, y), 1
-	lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize = rot .. tostring(ini), Color3.fromRGB(236, 230, 252), Enum.Font.GothamBold, 11
+	lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize = formatarRotuloValor(rot, ini), Color3.fromRGB(236, 230, 252), Enum.Font.GothamBold, 11
 	lbl.TextStrokeTransparency = 1
 	lbl.TextXAlignment, lbl.Parent = Enum.TextXAlignment.Left, p
 
@@ -2210,13 +2338,14 @@ local function mkSlider(p, rot, y, mn, mx, ini, fn)
 		local pct = math.clamp((cl - mn) / math.max(mx - mn, 1), 0, 1)
 		fl.Size = UDim2.new(pct, 0, 1, 0)
 		kb.Position = UDim2.new(pct, 0, 0.5, 0)
-		lbl.Text = rot .. tostring(cl)
+		lbl.Text = formatarRotuloValor(rot, cl)
 		if disp and fn then fn(cl) end
 	end
 	setV(ini, false)
 
 	return {
 		track = tr,
+		setValor = function(nv, disp) setV(nv, disp) end,
 		setValorPorPosicaoX = function(px)
 			local rel = math.clamp((px - tr.AbsolutePosition.X) / math.max(tr.AbsoluteSize.X, 1), 0, 1)
 			setV(mn + rel * (mx - mn), true)
@@ -2241,137 +2370,6 @@ local function mkScrollPage(parentFrame, canvasHeight)
 	return sf
 end
 
-local function criarFundoAnimadoVoid(painelFrame)
-	local bg = Instance.new("Frame")
-	bg.Name = "VoidAnimatedBG"
-	bg.Size = UDim2.new(1, 0, 1, 0)
-	bg.Position = UDim2.new(0, 0, 0, 0)
-	bg.BackgroundColor3 = Color3.fromRGB(5, 4, 10)
-	bg.BackgroundTransparency = 0.08
-	bg.BorderSizePixel = 0
-	bg.ClipsDescendants = true
-	bg.ZIndex = 1
-	bg.Parent = painelFrame
-
-	local grad = Instance.new("UIGradient")
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 12, 54)),
-		ColorSequenceKeypoint.new(0.45, Color3.fromRGB(9, 7, 18)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(3, 2, 7)),
-	})
-	grad.Rotation = 115
-	grad.Parent = bg
-
-	local fendaA = Instance.new("Frame")
-	fendaA.Name = "VoidRiftA"
-	fendaA.Size = UDim2.new(1.5, 0, 0.34, 0)
-	fendaA.Position = UDim2.new(-0.25, 0, 0.22, 0)
-	fendaA.Rotation = -14
-	fendaA.BackgroundColor3 = Color3.fromRGB(92, 28, 204)
-	fendaA.BackgroundTransparency = 0.72
-	fendaA.BorderSizePixel = 0
-	fendaA.ZIndex = 1
-	fendaA.Parent = bg
-	local fGradA = Instance.new("UIGradient")
-	fGradA.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.35, 0.35),
-		NumberSequenceKeypoint.new(0.65, 0.35),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	fGradA.Parent = fendaA
-
-	local fendaB = Instance.new("Frame")
-	fendaB.Name = "VoidRiftB"
-	fendaB.Size = UDim2.new(1.5, 0, 0.26, 0)
-	fendaB.Position = UDim2.new(-0.25, 0, 0.62, 0)
-	fendaB.Rotation = 11
-	fendaB.BackgroundColor3 = Color3.fromRGB(45, 14, 118)
-	fendaB.BackgroundTransparency = 0.68
-	fendaB.BorderSizePixel = 0
-	fendaB.ZIndex = 1
-	fendaB.Parent = bg
-	local fGradB = Instance.new("UIGradient")
-	fGradB.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.5, 0.25),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	fGradB.Parent = fendaB
-
-	local silhueta = Instance.new("Frame")
-	silhueta.Name = "VoidSilhouette"
-	silhueta.Size = UDim2.new(0, 190, 0, 290)
-	silhueta.Position = UDim2.new(0.5, 0, 0.54, 0)
-	silhueta.AnchorPoint = Vector2.new(0.5, 0.5)
-	silhueta.BackgroundColor3 = Color3.fromRGB(2, 2, 5)
-	silhueta.BackgroundTransparency = 0.28
-	silhueta.BorderSizePixel = 0
-	silhueta.ZIndex = 1
-	silhueta.Parent = bg
-	Instance.new("UICorner", silhueta).CornerRadius = UDim.new(1, 0)
-
-	local capa = Instance.new("Frame")
-	capa.Name = "VoidCape"
-	capa.Size = UDim2.new(1.35, 0, 0.72, 0)
-	capa.Position = UDim2.new(-0.15, 0, 0.24, 0)
-	capa.Rotation = -12
-	capa.BackgroundColor3 = Color3.fromRGB(4, 3, 9)
-	capa.BackgroundTransparency = 0.22
-	capa.BorderSizePixel = 0
-	capa.ZIndex = 1
-	capa.Parent = silhueta
-	Instance.new("UICorner", capa).CornerRadius = UDim.new(0.5, 0)
-
-	local particulas = {}
-	for i = 1, 18 do
-		local pt = Instance.new("Frame")
-		local sz = (i % 3 == 0) and 6 or ((i % 2 == 0) and 4 or 3)
-		pt.Size = UDim2.new(0, sz, 0, sz)
-		pt.Position = UDim2.new((i * 0.057) % 1, 0, (i * 0.113) % 1, 0)
-		pt.Rotation = 45
-		pt.BackgroundColor3 = (i % 4 == 0) and Color3.fromRGB(168, 118, 255) or Color3.fromRGB(115, 48, 235)
-		pt.BackgroundTransparency = 0.35 + ((i % 4) * 0.12)
-		pt.BorderSizePixel = 0
-		pt.ZIndex = 1
-		pt.Parent = bg
-		Instance.new("UICorner", pt).CornerRadius = UDim.new(1, 0)
-		table.insert(particulas, {
-			frame = pt,
-			baseX = (i * 0.057) % 1,
-			baseY = (i * 0.113) % 1,
-			velY = 0.03 + ((i % 5) * 0.012),
-			ampX = 0.02 + ((i % 3) * 0.012),
-			fase = i * 0.75,
-		})
-	end
-
-	return {
-		container = bg,
-		update = function(t)
-			local on = S.voidBgAnim and painelFrame.Visible
-			bg.Visible = S.voidBgAnim
-			if not on then return end
-
-			grad.Rotation = 115 + math.sin(t * 0.45) * 18
-			fendaA.Position = UDim2.new(-0.25 + math.sin(t * 0.55) * 0.06, 0, 0.20 + math.cos(t * 0.4) * 0.04, 0)
-			fendaA.Rotation = -14 + math.sin(t * 0.5) * 4
-
-			fendaB.Position = UDim2.new(-0.25 + math.cos(t * 0.48) * 0.06, 0, 0.60 + math.sin(t * 0.36) * 0.04, 0)
-			fendaB.Rotation = 11 + math.cos(t * 0.45) * 4
-
-			silhueta.Position = UDim2.new(0.5 + math.sin(t * 0.65) * 0.025, 0, 0.54 + math.cos(t * 0.9) * 0.018, 0)
-			capa.Rotation = -12 + math.sin(t * 1.4) * 6
-
-			for _, p in ipairs(particulas) do
-				local ny = (p.baseY - (t * p.velY)) % 1
-				local nx = p.baseX + math.sin(t * 1.2 + p.fase) * p.ampX
-				p.frame.Position = UDim2.new(math.clamp(nx, 0.02, 0.96), 0, ny, 0)
-			end
-		end
-	}
-end
-
 local function criarPainel()
 	if not parentGui then return end
 	local ant = parentGui:FindFirstChild("UniversalCombatPanel")
@@ -2386,9 +2384,6 @@ local function criarPainel()
 	Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 14)
 	brd(fr, 1.5, CFG.ROXO_NEXUS, 0.20)
 
-	local voidBg = criarFundoAnimadoVoid(fr)
-	voidAnimUpdater = voidBg.update
-
 	local topTrim = Instance.new("Frame")
 	topTrim.Size = UDim2.new(1, -40, 0, 2)
 	topTrim.Position = UDim2.new(0, 20, 0, 4)
@@ -2400,7 +2395,7 @@ local function criarPainel()
 
 	local topBar = Instance.new("Frame")
 	topBar.Size = UDim2.new(1, -28, 0, 42)
-	topBar.Position = UDim2.new(0, 14, 0, 12)
+	topBar.Position = UDim2.new(0, 14, 0, 10)
 	topBar.BackgroundColor3 = CFG.FUNDO_TOPO
 	topBar.BackgroundTransparency = 0.16
 	topBar.BorderSizePixel = 0
@@ -2426,7 +2421,7 @@ local function criarPainel()
 	tit.TextColor3 = Color3.fromRGB(255, 253, 255)
 	tit.TextStrokeTransparency = 1
 	tit.Font = Enum.Font.GothamBlack
-	tit.TextSize = 16
+	tit.TextSize = 15
 	tit.TextXAlignment = Enum.TextXAlignment.Left
 	tit.ZIndex = 4
 	tit.Parent = topBar
@@ -2453,14 +2448,26 @@ local function criarPainel()
 	local abas = { "Combat", "Move", "Visual", "Misc", "Config" }
 	local tBtns, tPags = {}, {}
 	local bar = Instance.new("Frame")
-	bar.Size, bar.Position, bar.BackgroundTransparency, bar.ZIndex, bar.Parent = UDim2.new(1, -28, 0, 30), UDim2.new(0, 14, 0, 62), 1, 3, fr
+	bar.Size, bar.Position, bar.BackgroundTransparency, bar.ZIndex, bar.Parent = UDim2.new(1, -28, 0, 30), UDim2.new(0, 14, 0, 60), 1, 3, fr
 	local gapAbas = 6
 	local innerW = CFG.PAINEL_W - 28
 	local wAba = math.floor((innerW - gapAbas * (#abas - 1)) / #abas)
 
 	local rodapeH = 44
-	local topoConteudoY = 100
+	local topoConteudoY = 98
 	local altConteudo = CFG.PAINEL_H - topoConteudoY - rodapeH - 12
+
+	local function selAba(esc)
+		for n, pg in pairs(tPags) do
+			local on = (n == esc)
+			pg.Visible = on
+			local b = tBtns[n]
+			if b then
+				b.BackgroundColor3 = on and CFG.ROXO_ON or CFG.CINZA
+				b.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(198, 192, 220)
+			end
+		end
+	end
 
 	for i, n in ipairs(abas) do
 		local tb = Instance.new("TextButton")
@@ -2476,39 +2483,29 @@ local function criarPainel()
 		pg.Size, pg.Position, pg.BackgroundTransparency, pg.Visible, pg.ZIndex, pg.Parent = UDim2.new(1, 0, 0, altConteudo), UDim2.new(0, 0, 0, topoConteudoY), 1, i == 1, 3, fr
 		tBtns[n], tPags[n] = tb, pg
 	end
-
-	local function selAba(esc)
-		for n, pg in pairs(tPags) do
-			local on = (n == esc)
-			pg.Visible = on
-			local b = tBtns[n]
-			if b then
-				b.BackgroundColor3 = on and CFG.ROXO_ON or CFG.CINZA
-				b.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(198, 192, 220)
-			end
-		end
-	end
 	for n, tb in pairs(tBtns) do tb.MouseButton1Click:Connect(function() selAba(n) end) end
 
-	local pC = mkScrollPage(tPags.Combat, 578)
-	local cAtk = mkCard(pC, 2, 136)
+	local pC = mkScrollPage(tPags.Combat, 642)
+	local cAtk = mkCard(pC, 2, 210)
 	mkSec(cAtk, "ATAQUE E MIRA", 8)
 	local bAuto = mkBtn(cAtk, "AutoClick VOID (E): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 27), 11)
 	local bLock = mkBtn(cAtk, S.lockOn and "Target Lock: ON" or "Target Lock: OFF", UDim2.new(0, 12, 0, 67), UDim2.new(0.5, -15, 0, 27), 11); bLock.BackgroundColor3 = S.lockOn and CFG.ROXO_ON or CFG.CINZA
 	local bPvp = mkBtn(cAtk, S.pvpLoop and "PvP Focus Loop: ON" or "PvP Focus Loop: OFF", UDim2.new(0.5, 3, 0, 67), UDim2.new(0.5, -15, 0, 27), 11); bPvp.BackgroundColor3 = S.pvpLoop and CFG.ROXO_ON or CFG.CINZA
 	local bKa = mkBtn(cAtk, S.ka and "Kill Aura (Q): ON" or "Kill Aura (Q): OFF", UDim2.new(0, 12, 0, 99), UDim2.new(0.5, -15, 0, 27), 11); bKa.BackgroundColor3 = S.ka and CFG.ROXO_ON or CFG.CINZA
 	local bCost = mkBtn(cAtk, S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF", UDim2.new(0.5, 3, 0, 99), UDim2.new(0.5, -15, 0, 27), 11); bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA
+	local bRet = mkBtn(cAtk, S.focarPrimeiroGolpe and "Focar 1º Golpe: ON" or "Focar 1º Golpe: OFF", UDim2.new(0, 12, 0, 131), UDim2.new(1, -24, 0, 26), 11); bRet.BackgroundColor3 = S.focarPrimeiroGolpe and CFG.ROXO_ON or CFG.CINZA
+	local slLockSmooth = mkSlider(cAtk, "Suavização Lock: ", 163, CFG.LOCK_SMOOTH_MIN, CFG.LOCK_SMOOTH_MAX, S.lockSmooth, function(v) S.lockSmooth = v end)
 
-	local cGrab = mkCard(pC, 148, 188)
+	local cGrab = mkCard(pC, 222, 192)
 	mkSec(cGrab, "GRAB E VOID", 8)
-	local bGrabAssist = mkBtn(cGrab, S.grabAssist and "Grab (G): ON" or "Grab (G): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA
-	local bSpamGrab = mkBtn(cGrab, S.spamGrab and "Spam Grab: ON" or "Spam Grab: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bSpamGrab.BackgroundColor3 = S.spamGrab and CFG.ROXO_ON or CFG.CINZA
-	local bVoidGrab = mkBtn(cGrab, "Void Grab (H): Gatilho", UDim2.new(0, 12, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bVoidGrab.BackgroundColor3 = CFG.CINZA
-	local bAntiVoid = mkBtn(cGrab, S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF", UDim2.new(0.5, 3, 0, 66), UDim2.new(0.5, -15, 0, 26), 11); bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA
-	local slGrabDist = mkSlider(cGrab, "Alcance Grab: ", 98, 1, 100, S.grabDist, function(v) S.grabDist = v end)
-	local slGrabPull = mkSlider(cGrab, "Distância Puxar: ", 140, 1, 100, S.grabPullDist, function(v) S.grabPullDist = v end)
+	local bGrabAssist = mkBtn(cGrab, S.grabAssist and "Grab (G): ON" or "Grab (G): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA
+	local bSpamGrab = mkBtn(cGrab, S.spamGrab and "Spam Grab: ON" or "Spam Grab: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bSpamGrab.BackgroundColor3 = S.spamGrab and CFG.ROXO_ON or CFG.CINZA
+	local bVoidGrab = mkBtn(cGrab, "Void Grab (H): Gatilho", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bVoidGrab.BackgroundColor3 = CFG.CINZA
+	local bAntiVoid = mkBtn(cGrab, S.antiVoid and "Anti-Void: ON" or "Anti-Void: OFF", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bAntiVoid.BackgroundColor3 = S.antiVoid and CFG.ROXO_ON or CFG.CINZA
+	local slGrabDist = mkSlider(cGrab, "Alcance Grab: ", 105, 1, 100, S.grabDist, function(v) S.grabDist = v end)
+	local slGrabPull = mkSlider(cGrab, "Distância Puxar: ", 147, 1, 100, S.grabPullDist, function(v) S.grabPullDist = v end)
 
-	local cHit = mkCard(pC, 346, 164)
+	local cHit = mkCard(pC, 424, 164)
 	mkSec(cHit, "HITBOX E ALVOS", 8)
 	local bHit = mkBtn(cHit, S.hitOn and "Hitbox: ON" or "Hitbox: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bHit.BackgroundColor3 = S.hitOn and CFG.ROXO_ON or CFG.CINZA
 	local bVis = mkBtn(cHit, S.hitVis and "Visível: Sim" or "Visível: Não", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 26), 11); bVis.BackgroundColor3 = S.hitVis and CFG.ROXO_ON or CFG.CINZA
@@ -2516,23 +2513,25 @@ local function criarPainel()
 	local bxAmg = mkBox(cHit, "AMG (ex: ana pedro)...", UDim2.new(0, 12, 0, 107), 23)
 	local bxFoc = mkBox(cHit, "Focus (ex: alvo1 alvo2)...", UDim2.new(0, 12, 0, 134), 23)
 
-	local cBack = mkCard(pC, 520, 44)
+	local cBack = mkCard(pC, 598, 44)
 	local bxBck = mkBox(cBack, "Back / Costas (quem puxar)...", UDim2.new(0, 12, 0, 10), 24)
 
 	bxAmg:GetPropertyChangedSignal("Text"):Connect(function()
 		S.amg = bxAmg.Text
+		if S.alvoPrimeiroGolpe and ehAmg(S.alvoPrimeiroGolpe) then S.alvoPrimeiroGolpe = nil end
 		if S.alvoTrava and ehAmg(S.alvoTrava) then limparAlvoTrava() end
 		if S.alvoPvp and ehAmg(S.alvoPvp) then S.alvoPvp = nil end
 		syncHitMarc()
 	end)
 	bxFoc:GetPropertyChangedSignal("Text"):Connect(function()
 		S.focus = bxFoc.Text
+		if S.alvoPrimeiroGolpe and not elegivel(S.alvoPrimeiroGolpe) then S.alvoPrimeiroGolpe = nil end
 		if S.alvoTrava and not elegivel(S.alvoTrava) then limparAlvoTrava() end
 		syncHitMarc()
 	end)
 	bxBck:GetPropertyChangedSignal("Text"):Connect(function() S.backFilt = bxBck.Text end)
 
-	local pM = mkScrollPage(tPags.Move, 304)
+	local pM = mkScrollPage(tPags.Move, 292)
 	local cSpd = mkCard(pM, 2, 154)
 	mkSec(cSpd, "VELOCIDADE DE MOVIMENTO", 8)
 	local bSpd = mkBtn(cSpd, S.speedOn and "Speed: ON" or "Speed: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bSpd.BackgroundColor3 = S.speedOn and CFG.ROXO_ON or CFG.CINZA
@@ -2564,16 +2563,15 @@ local function criarPainel()
 	local bJmp = mkBtn(cJmp, S.jumpOn and "Jump (Multi): ON" or "Jump (Multi): OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bJmp.BackgroundColor3 = S.jumpOn and CFG.ROXO_ON or CFG.CINZA
 	local slJmp = mkSlider(cJmp, "Potência Jump: ", 70, CFG.JUMP_MIN, CFG.JUMP_MAX, S.jumpVal, function(v) S.jumpVal = v; aplJump() end)
 
-	local pV = mkScrollPage(tPags.Visual, 328)
-	local cHud = mkCard(pV, 2, 168)
-	mkSec(cHud, "PERSONAGEM E VOID BG", 8)
+	local pV = mkScrollPage(tPags.Visual, 280)
+	local cHud = mkCard(pV, 2, 134)
+	mkSec(cHud, "PERSONAGEM", 8)
 	local bNa = mkBtn(cHud, S.noAnim and "No Animation: ON" or "No Animation: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bNa.BackgroundColor3 = S.noAnim and CFG.ROXO_ON or CFG.CINZA
 	local bIv = mkBtn(cHud, S.inv and "Invisível: ON" or "Invisível: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 28), 11); bIv.BackgroundColor3 = S.inv and CFG.ROXO_ON or CFG.CINZA
 	local bHl = mkBtn(cHud, S.hudLosango and "HUD Losango: ON" or "HUD Losango: OFF", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bHl.BackgroundColor3 = S.hudLosango and CFG.ROXO_ON or CFG.CINZA
 	local bHs = mkBtn(cHud, S.hudStats and "FPS / MS: ON" or "FPS / MS: OFF", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11); bHs.BackgroundColor3 = S.hudStats and CFG.ROXO_ON or CFG.CINZA
-	local bVoidBg = mkBtn(cHud, S.voidBgAnim and "Fundo Void Animado: ON" or "Fundo Void Animado: OFF", UDim2.new(0, 12, 0, 103), UDim2.new(1, -24, 0, 28), 11); bVoidBg.BackgroundColor3 = S.voidBgAnim and CFG.ROXO_ON or CFG.CINZA
 
-	local cEsp = mkCard(pV, 180, 138)
+	local cEsp = mkCard(pV, 146, 138)
 	mkSec(cEsp, "VOID ESP", 8)
 	local bEsp = mkBtn(cEsp, S.espOn and "VOID ESP: ON" or "VOID ESP: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bEsp.BackgroundColor3 = S.espOn and CFG.ROXO_ON or CFG.CINZA
 	local bEspN = mkBtn(cEsp, S.espName and "ESP Name: ON" or "ESP Name: OFF", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 26), 11); bEspN.BackgroundColor3 = S.espName and CFG.ROXO_ON or CFG.CINZA
@@ -2590,14 +2588,16 @@ local function criarPainel()
 
 	local cMiscUtil = mkCard(pMisc, 148, 84)
 	mkSec(cMiscUtil, "ESTADO E UTILIDADES", 8)
-	local bFgt = mkBtn(cMiscUtil, S.fighting and "Combate: ON" or "Combate: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 34), 11); bFgt.BackgroundColor3 = S.fighting and CFG.ROXO_ON or CFG.CINZA
+	local bFgt = mkBtn(cMiscUtil, S.fighting and "Combate: ON" or "Combate: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(0.5, -15, 0, 34), 11); bFgt.BackgroundColor3 = S.fighting and CFG.ROXO_ON or CFG.CINZA
+	local bMouseLivre = mkBtn(cMiscUtil, S.mouseLivre and "Mouse Livre: ON" or "Mouse Livre: OFF", UDim2.new(0.5, 3, 0, 35), UDim2.new(0.5, -15, 0, 34), 11); bMouseLivre.BackgroundColor3 = S.mouseLivre and CFG.ROXO_ON or CFG.CINZA
 
-	local pCfg = mkScrollPage(tPags.Config, 346)
-	local cCfgWin = mkCard(pCfg, 2, 136)
-	mkSec(cCfgWin, "DESEMPENHO E JANELA", 8)
-	local bOpt = mkBtn(cCfgWin, S.boostFps and "Otimizar FPS / Rede: ON" or "Otimizar FPS / Rede: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 28), 11); bOpt.BackgroundColor3 = S.boostFps and CFG.ROXO_ON or CFG.CINZA
-	local bRstChar = mkBtn(cCfgWin, "Resetar Personagem", UDim2.new(0, 12, 0, 69), UDim2.new(0.5, -15, 0, 28), 11)
-	local bRst = mkBtn(cCfgWin, "Resetar Posição", UDim2.new(0.5, 3, 0, 69), UDim2.new(0.5, -15, 0, 28), 11)
+	local pCfg = mkScrollPage(tPags.Config, 336)
+	local cCfgPerf = mkCard(pCfg, 2, 92)
+	mkSec(cCfgPerf, "DESEMPENHO", 8)
+	local bOpt = mkBtn(cCfgPerf, S.boostFps and "Otimizar FPS / Rede: ON" or "Otimizar FPS / Rede: OFF", UDim2.new(0, 12, 0, 35), UDim2.new(1, -24, 0, 42), 11); bOpt.BackgroundColor3 = S.boostFps and CFG.ROXO_ON or CFG.CINZA
+	local bRst = mkBtn(cCfgPerf, "Resetar Posição", UDim2.new(0, 12, 0, 82), UDim2.new(0.5, -15, 0, 28), 11)
+	local bRstChar = mkBtn(cCfgPerf, "Resetar Personagem", UDim2.new(0.5, 3, 0, 82), UDim2.new(0.5, -15, 0, 28), 11)
+	cCfgPerf.Size = UDim2.new(1, -28, 0, 122)
 
 	local atalhosLista = {
 		{ tecla = "E", acao = "AutoClick VOID" },
@@ -2607,7 +2607,7 @@ local function criarPainel()
 		{ tecla = "J", acao = "Abrir / Ocultar Painel" },
 		{ tecla = "R / RMB", acao = "Cancelar PvP Loop" },
 	}
-	local cCfgKeys = mkCard(pCfg, 148, 34 + (#atalhosLista * 28))
+	local cCfgKeys = mkCard(pCfg, 134, 34 + (#atalhosLista * 28))
 	mkSec(cCfgKeys, "ATALHOS DO TECLADO", 8)
 
 	for idx, item in ipairs(atalhosLista) do
@@ -2665,7 +2665,7 @@ local function criarPainel()
 	rod.TextStrokeTransparency = 1
 
 	local dragSl, dragFr, offFr = nil, false, Vector2.zero
-	for _, sl in ipairs({ slGrabDist, slGrabPull, slSize, slSpd, slJmp }) do
+	for _, sl in ipairs({ slLockSmooth, slGrabDist, slGrabPull, slSize, slSpd, slJmp }) do
 		sl.track.MouseButton1Down:Connect(function() dragSl, dragFr = sl, false; sl.setValorPorPosicaoX(UserInputService:GetMouseLocation().X) end)
 	end
 	fr.InputBegan:Connect(function(inp)
@@ -2688,6 +2688,7 @@ local function criarPainel()
 	bLock.MouseButton1Click:Connect(function() S.lockOn = not S.lockOn; bLock.Text = S.lockOn and "Target Lock: ON" or "Target Lock: OFF"; bLock.BackgroundColor3 = S.lockOn and CFG.ROXO_ON or CFG.CINZA; if not S.lockOn then S.alvo = nil end end)
 	bPvp.MouseButton1Click:Connect(function() S.pvpLoop = not S.pvpLoop; bPvp.Text = S.pvpLoop and "PvP Focus Loop: ON" or "PvP Focus Loop: OFF"; bPvp.BackgroundColor3 = S.pvpLoop and CFG.ROXO_ON or CFG.CINZA; S.alvoPvp, S.alvo, S.alvoTrava, S.alvoKa, S.tJanelaHit = nil, nil, nil, nil, 0; syncHitMarc() end)
 	bCost.MouseButton1Click:Connect(function() S.backCostas = not S.backCostas; bCost.Text = S.backCostas and "Back / Costas: ON" or "Back / Costas: OFF"; bCost.BackgroundColor3 = S.backCostas and CFG.ROXO_ON or CFG.CINZA end)
+	bRet.MouseButton1Click:Connect(function() setFocarPrimeiroGolpe(not S.focarPrimeiroGolpe) end)
 	bGrabAssist.MouseButton1Click:Connect(function() S.grabAssist = not S.grabAssist; bGrabAssist.Text = S.grabAssist and "Grab (G): ON" or "Grab (G): OFF"; bGrabAssist.BackgroundColor3 = S.grabAssist and CFG.ROXO_ON or CFG.CINZA end)
 	bSpamGrab.MouseButton1Click:Connect(function() setSpamGrab(not S.spamGrab) end)
 	bVoidGrab.MouseButton1Click:Connect(function() if dispararReverseVoid then dispararReverseVoid(nil, true) end end)
@@ -2698,6 +2699,7 @@ local function criarPainel()
 	bNs.MouseButton1Click:Connect(function() S.noSlow = not S.noSlow; bNs.Text = S.noSlow and "No Slow: ON" or "No Slow: OFF"; bNs.BackgroundColor3 = S.noSlow and CFG.ROXO_ON or CFG.CINZA end)
 	bKa.MouseButton1Click:Connect(function() setKa(not S.ka) end)
 	bFgt.MouseButton1Click:Connect(function() setFighting(not S.fighting) end)
+	bMouseLivre.MouseButton1Click:Connect(function() setMouseLivre(not S.mouseLivre) end)
 	bRstChar.MouseButton1Click:Connect(function() resetarPersonagem() end)
 	bHit.MouseButton1Click:Connect(function() S.hitOn = not S.hitOn; bHit.Text = S.hitOn and "Hitbox: ON" or "Hitbox: OFF"; bHit.BackgroundColor3 = S.hitOn and CFG.ROXO_ON or CFG.CINZA; syncHitMarc() end)
 	bVis.MouseButton1Click:Connect(function() S.hitVis = not S.hitVis; bVis.Text = S.hitVis and "Visível: Sim" or "Visível: Não"; bVis.BackgroundColor3 = S.hitVis and CFG.ROXO_ON or CFG.CINZA; syncHitMarc() end)
@@ -2706,7 +2708,6 @@ local function criarPainel()
 	bNa.MouseButton1Click:Connect(function() setNoAnim(not S.noAnim) end)
 	bHl.MouseButton1Click:Connect(function() S.hudLosango = not S.hudLosango; bHl.Text = S.hudLosango and "HUD Losango: ON" or "HUD Losango: OFF"; bHl.BackgroundColor3 = S.hudLosango and CFG.ROXO_ON or CFG.CINZA; if UI.hudGui then UI.hudGui.Enabled = S.hudLosango end end)
 	bHs.MouseButton1Click:Connect(function() S.hudStats = not S.hudStats; bHs.Text = S.hudStats and "FPS / MS: ON" or "FPS / MS: OFF"; bHs.BackgroundColor3 = S.hudStats and CFG.ROXO_ON or CFG.CINZA; if UI.stats then UI.stats.Visible = S.hudStats end end)
-	bVoidBg.MouseButton1Click:Connect(function() S.voidBgAnim = not S.voidBgAnim; bVoidBg.Text = S.voidBgAnim and "Fundo Void Animado: ON" or "Fundo Void Animado: OFF"; bVoidBg.BackgroundColor3 = S.voidBgAnim and CFG.ROXO_ON or CFG.CINZA end)
 	bIv.MouseButton1Click:Connect(function() setInv(not S.inv) end)
 	bEsp.MouseButton1Click:Connect(function() S.espOn = not S.espOn; bEsp.Text = S.espOn and "VOID ESP: ON" or "VOID ESP: OFF"; bEsp.BackgroundColor3 = S.espOn and CFG.ROXO_ON or CFG.CINZA; tEsp = 0; S.syncEsp(os.clock()) end)
 	bEspN.MouseButton1Click:Connect(function() S.espName = not S.espName; bEspN.Text = S.espName and "ESP Name: ON" or "ESP Name: OFF"; bEspN.BackgroundColor3 = S.espName and CFG.ROXO_ON or CFG.CINZA; tEsp = 0; S.syncEsp(os.clock()) end)
@@ -2716,17 +2717,18 @@ local function criarPainel()
 	bRst.MouseButton1Click:Connect(function() fr.Position = CFG.POS_PAINEL end)
 
 	selAba("Combat")
-	UI.painel, UI.btnAuto, UI.btnKa, UI.btnInv, UI.btnSpamGrab, UI.btnVoidGrab, UI.btnAntiVoid, UI.btnFight, UI.btnNoAnim = fr, bAuto, bKa, bIv, bSpamGrab, bVoidGrab, bAntiVoid, bFgt, bNa
+	UI.painel, UI.btnAuto, UI.btnKa, UI.btnInv, UI.btnSpamGrab, UI.btnVoidGrab, UI.btnAntiVoid, UI.btnFight, UI.btnMouseLivre, UI.btnNoAnim, UI.btnRetaliate = fr, bAuto, bKa, bIv, bSpamGrab, bVoidGrab, bAntiVoid, bFgt, bMouseLivre, bNa, bRet
 	updKaUI(S.ka)
 	updInvUI(S.inv)
 	updFightUI()
+	updMouseLivreUI()
 end
 
 criarPainel()
 updLockUI(S.ativo)
 syncNoAnim()
 
-local function aplFoco()
+local function aplFoco(dt)
 	if getgenv and getgenv().UniversalTargetLockActive ~= nil then S.ativo = getgenv().UniversalTargetLockActive end
 	updLockUI(S.ativo)
 	if not S.ativo or not S.lockOn or S.inv then S.alvo = nil; return end
@@ -2738,13 +2740,17 @@ local function aplFoco()
 	local dx, dz = S.alvo.Position.X - mr.Position.X, S.alvo.Position.Z - mr.Position.Z
 	if not CFG.ORBITAR and (dx * dx + dz * dz) > 0.0025 then
 		local _, ya, _ = mr.CFrame:ToEulerAnglesYXZ()
-		mr.CFrame = CFrame.new(mr.Position) * CFrame.fromEulerAnglesYXZ(0, ya + (normAng(math.atan2(-dx, -dz) - ya) * math.clamp(CFG.FIRMEZA_GIRO, 0.05, 1)), 0)
+		local fator = getFatorSuavizacaoLock(dt)
+		mr.CFrame = CFrame.new(mr.Position) * CFrame.fromEulerAnglesYXZ(0, ya + (normAng(math.atan2(-dx, -dz) - ya) * fator), 0)
 	end
 end
 
 UserInputService.InputBegan:Connect(function(inp, gp)
 	if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then return end
-	if gp or UserInputService:GetFocusedTextBox() then return end
+	if gp or estaDigitando() then return end
+	if S.mouseLivre and inp.UserInputType == Enum.UserInputType.MouseButton2 then
+		aplMouseLivre()
+	end
 	if inp.KeyCode == CFG.KEY_ESPECIAL then
 		tEsp = os.clock()
 		ultimoUsoGrabProprio = os.clock()
@@ -2755,12 +2761,35 @@ UserInputService.InputBegan:Connect(function(inp, gp)
 		setLock(not S.ativo)
 	elseif inp.KeyCode == CFG.KEY_PAINEL and UI.painel then
 		UI.painel.Visible = not UI.painel.Visible
-	elseif (inp.KeyCode == CFG.KEY_CANCEL_PVP or inp.UserInputType == Enum.UserInputType.MouseButton2) and S.pvpLoop and S.alvoPvp then
+	elseif (inp.KeyCode == CFG.KEY_CANCEL_PVP or (inp.UserInputType == Enum.UserInputType.MouseButton2 and not S.mouseLivre)) and S.pvpLoop and S.alvoPvp then
 		cancPvp()
-	elseif inp.UserInputType == Enum.UserInputType.MouseButton1 and not ignHit and S.pvpLoop and not S.alvoPvp then
-		S.tJanelaHit = os.clock() + 0.35
-		regPvpHit()
-		task.defer(regPvpHit)
+	elseif inp.UserInputType == Enum.UserInputType.MouseButton1 and not ignHit then
+		local _, mr = getCR(LocalPlayer)
+		if mr then
+			local orig = (S.inv and S.posInv) or mr.Position
+			local rMax = math.max(CFG.DIST_KA or 32, CFG.DIST_MAX or 22, S.hitOn and (S.hitSize + 10) or 0)
+			if S.focarPrimeiroGolpe and not S.alvoPrimeiroGolpe then
+				registrarPrimeiroGolpeNoAlvo(orig, rMax, S.alvoKa or S.alvoPvp)
+			end
+			if S.pvpLoop then
+				if not S.alvoPvp then
+					S.tJanelaHit = os.clock() + 0.35
+					regPvpHit()
+					task.defer(regPvpHit)
+				else
+					S.alvoTrava = S.alvoPvp
+					S.alvoKa = S.alvoPvp
+				end
+			end
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(inp)
+	if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then return end
+	if estaDigitando() then return end
+	if S.mouseLivre and inp.UserInputType == Enum.UserInputType.MouseButton2 then
+		aplMouseLivre()
 	end
 end)
 
@@ -2770,25 +2799,25 @@ local accFps, cntFps, uFps, uPing = 0, 0, nil, nil
 RunService.RenderStepped:Connect(function(dt)
 	if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then return end
 	local now = os.clock()
-	if voidAnimUpdater then voidAnimUpdater(now) end
+	aplMouseLivre()
 	if S.pvpLoop and not S.alvoPvp and now <= S.tJanelaHit then regPvpHit() end
-	aplFoco()
+	aplFoco(dt)
 	aplicarIsolamentoFoco()
 	restPulso()
 	if S.grabAssist and now <= S.tJanelaGrab then aplGrabAssist(false, true) end
 	if S.inv then updInv(0, now) end
 	S.syncEsp(now)
-	if S.hudLosango and S.hudStats and UI.stats then
-		accFps += dt; cntFps += 1
-		if accFps >= 0.35 then
-			local fa = math.floor((cntFps / accFps) + 0.5)
-			local pa = lerPing()
+	accFps += dt; cntFps += 1
+	if accFps >= 0.35 then
+		local fa = math.floor((cntFps / accFps) + 0.5)
+		local pa = lerPing()
+		if S.hudLosango and S.hudStats and UI.stats then
 			if fa ~= uFps or pa ~= uPing then
 				uFps, uPing = fa, pa
 				UI.stats.Text = "FPS: " .. tostring(fa) .. " | " .. (pa and (tostring(pa) .. " MS") or "-- MS")
 			end
-			accFps, cntFps = 0, 0
 		end
+		accFps, cntFps = 0, 0
 	end
 end)
 
@@ -2802,9 +2831,10 @@ end)
 RunService.Heartbeat:Connect(function(dt)
 	if getgenv and getgenv().VoidPainelSession ~= MINHA_SESSAO then return end
 	local now = os.clock()
+	aplMouseLivre()
 	aplCostas(); aplNoSlow(); aplJump(); aplAntiRag(); aplAntiGrab(); aplSpeed(dt)
-	local kaAtk = procKa(now)
-	procClk(now, kaAtk)
+	local kaAtk = procKa(now, dt)
+	procClk(now, kaAtk, dt)
 	aplicarIsolamentoFoco()
 	updInv(dt, now)
 end)
@@ -2818,6 +2848,7 @@ task.spawn(function()
 end)
 
 Players.PlayerRemoving:Connect(function(plr)
+	if S.alvoPrimeiroGolpe == plr then S.alvoPrimeiroGolpe = nil end
 	if S.alvoKa == plr then S.alvoKa = nil end
 	if S.alvoPvp == plr then S.alvoPvp = nil end
 	if S.alvoTrava == plr then limparAlvoTrava() end
@@ -2836,4 +2867,4 @@ LocalPlayer.Idled:Connect(function()
 	end)
 end)
 
-print("[The VOID Painel] Foco isolado sem travamento de outros jogadores carregado.")
+print("[The VOID Painel] Carregado completo e sem erros de sintaxe.")
