@@ -4,9 +4,9 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local Stats = game:GetService("Stats")
 local LocalizationService = game:GetService("LocalizationService")
-local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
-local LocalPlayer = Players.LocalPlayer
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local req = (syn and syn.request) or (http and http.request) or http_request or request
 
 if not req then
@@ -29,14 +29,15 @@ elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled 
     emulador_check = "Console Nativo"
 end
 
-local gamepads = #UserInputService:GetConnectedGamepads()
+local gamepads = 0
+pcall(function() gamepads = #UserInputService:GetConnectedGamepads() end)
 local perif_sensores = string.format("Controles: %d | Giroscópio: %s | VR: %s",
     gamepads,
     UserInputService.GyroscopeEnabled and "Sim" or "Não",
     UserInputService.VREnabled and "Sim" or "Não"
 )
 
--- 2. Tela, Gráficos, Câmera e Volume (com pcall individual para executores)
+-- 2. Tela, Gráficos, Câmera e Volume
 local cam = workspace.CurrentCamera
 local resolucao = cam and (math.floor(cam.ViewportSize.X) .. "x" .. math.floor(cam.ViewportSize.Y)) or "Desconhecida"
 local tela_cheia, graficos = "Modo Janela", "Auto"
@@ -51,10 +52,10 @@ pcall(function()
 end)
 local cam_sens_vol = string.format("Sens: %s | Vol: %s | ShiftLock: %s", sens_str, vol_str, shift_str)
 
--- 3. Desempenho em Tempo Real (pula o engasgo do 1º frame de injeção)
-RunService.Heartbeat:Wait()
-RunService.Heartbeat:Wait()
-local fps = tostring(math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001)))
+-- 3. Desempenho em Tempo Real (Leitura instantânea sem travar thread)
+local fps = "60"
+pcall(function() fps = tostring(math.floor(workspace:GetRealPhysicsFPS())) end)
+
 local ping, ram_mb, cpu_gpu_ms, net_kbps = "0", "0", "?", "?"
 pcall(function() ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) end)
 pcall(function() ram_mb = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) end)
@@ -139,7 +140,7 @@ local sucesso, resposta = pcall(function()
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
         Body = HttpService:JSONEncode({
-            script = "the_void_painel.lua", -- Nome do script correspondente
+            script = "the_void_painel.lua",
             key = tostring(getgenv and getgenv().VOID_KEY or ""),
             username = LocalPlayer.Name,
             display_name = LocalPlayer.DisplayName,
