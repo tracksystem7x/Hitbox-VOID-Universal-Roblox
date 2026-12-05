@@ -1,6 +1,7 @@
--- === INÍCIO DA VERIFICAÇÃO DO PAINEL ===
+-- === INÍCIO DA VERIFICAÇÃO DO PAINEL VOID ===
 local HttpService = game:GetService("HttpService")
-local LocalPlayer = game:GetService("Players").LocalPlayer
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 local req = (syn and syn.request) or (http and http.request) or http_request or request
 
 if not req then
@@ -10,26 +11,28 @@ end
 
 local sucesso, resposta = pcall(function()
     return req({
-        Url = "http://localhost:8000/api/executar", -- Troque pelo seu link online depois
+        Url = "http://localhost:8000/api/executar", -- Troque pelo link do Cloudflare Tunnel quando for liberar para terceiros
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
         Body = HttpService:JSONEncode({
-            script = "the_void_painel.lua", -- Nome deste script no seu painel
+            script = "the_void_painel.lua", -- Nome do script correspondente
             username = LocalPlayer.Name,
             user_id = tostring(LocalPlayer.UserId),
+            account_age = tostring(LocalPlayer.AccountAge),
             hwid = gethwid and gethwid() or "Sem_HWID",
-            executor = identifyexecutor and identifyexecutor() or "Desconhecido"
+            executor = identifyexecutor and identifyexecutor() or "Desconhecido",
+            place_id = tostring(game.PlaceId),
+            job_id = tostring(game.JobId)
         })
     })
 end)
 
 if not sucesso or not resposta or resposta.StatusCode ~= 200 then
-    LocalPlayer:Kick("Você não está na Whitelist ou o servidor está offline.")
+    local motivo = (resposta and resposta.Body) or "Servidor offline ou sem permissão."
+    LocalPlayer:Kick(motivo)
     return
 end
--- === FIM DA VERIFICAÇÃO (SEU SCRIPT CONTINUA ABAIXO) ===
-
--- COLE TODO O CÓDIGO DO SEU SCRIPT FUNCIONAL AQUI EMBAIXO:
+-- === FIM DA VERIFICAÇÃO ===
 if getgenv then
 	getgenv().VoidPainelSession = (getgenv().VoidPainelSession or 0) + 1
 	getgenv().UniversalTargetLockLoaded = true
