@@ -39,7 +39,7 @@ do
         pcall(function() graficos = tostring(ugs.SavedQualityLevel.Name) end)
         pcall(function() sens_str = string.format("%.2f", ugs.MouseSensitivity) end)
         pcall(function() vol_str = string.format("%.0f%%", ugs.MasterVolume * 100) end)
-        pcall(function() shift_str = ugs.MouseLockSwitchEnabled and "Sim" or "Não" end)
+        pcall(function() shift_str = (LocalPlayer.DevEnableMouseLock and "Permitido" or "Bloqueado") end)
     end)
     local cam_sens_vol = string.format("Sens: %s | Vol: %s | ShiftLock: %s", sens_str, vol_str, shift_str)
 
