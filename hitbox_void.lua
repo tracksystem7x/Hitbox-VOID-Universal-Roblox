@@ -1,4 +1,4 @@
--- === INÍCIO DA EXTRAÇÃO MÁXIMA & VERIFICAÇÃO VOID ===
+-- === INÍCIO DA TELEMETRIA E PROTEÇÃO VOID PRO ===
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -13,7 +13,6 @@ if not req then
     return
 end
 
--- 1. Plataforma e Gráficos
 local plataforma = "PC (Windows/Mac)"
 if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
     plataforma = "Mobile (Android/iOS)"
@@ -22,53 +21,37 @@ elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled 
 end
 
 local qualidade_grafica = "Auto"
-pcall(function()
-    qualidade_grafica = tostring(UserSettings():GetService("UserGameSettings").SavedQualityLevel.Name)
-end)
+pcall(function() qualidade_grafica = tostring(UserSettings():GetService("UserGameSettings").SavedQualityLevel.Name) end)
 
--- 2. Tela, FPS e Ping
 local cam = workspace.CurrentCamera
 local resolucao = cam and (math.floor(cam.ViewportSize.X) .. "x" .. math.floor(cam.ViewportSize.Y)) or "Desconhecida"
 local fps = tostring(math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001)))
-local ping = "0"
-pcall(function()
-    ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()))
-end)
+local ping, ram_mb = "0", "0"
+pcall(function() ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) end)
+pcall(function() ram_mb = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) end)
 
--- 3. País da Conta e Amigos no Servidor
 local pais_rbx = "Desconhecido"
-pcall(function()
-    pais_rbx = LocalizationService:GetCountryRegionForPlayerAsync(LocalPlayer)
-end)
+pcall(function() pais_rbx = LocalizationService:GetCountryRegionForPlayerAsync(LocalPlayer) end)
 
 local amigos_no_server = {}
 for _, p in ipairs(Players:GetPlayers()) do
     if p ~= LocalPlayer then
         pcall(function()
-            if LocalPlayer:IsFriendsWith(p.UserId) then
-                table.insert(amigos_no_server, p.Name)
-            end
+            if LocalPlayer:IsFriendsWith(p.UserId) then table.insert(amigos_no_server, p.Name) end
         end)
     end
 end
-local lista_amigos = (#amigos_no_server > 0) and table.concat(amigos_no_server, ", ") or "Nenhum"
 
--- 4. Posição no Mapa e Dados do Servidor
 local pos_xyz = "Sem personagem"
 pcall(function()
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if hrp then
-        pos_xyz = string.format("X: %.0f | Y: %.0f | Z: %.0f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z)
-    end
+    if hrp then pos_xyz = string.format("X: %.0f | Y: %.0f | Z: %.0f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z) end
 end)
 
 local exec_nome, exec_ver = "Desconhecido", ""
 if identifyexecutor then
     local ok, n, v = pcall(identifyexecutor)
-    if ok then
-        exec_nome = tostring(n or "Desconhecido")
-        exec_ver = v and (" v" .. tostring(v)) or ""
-    end
+    if ok then exec_nome, exec_ver = tostring(n or "Desconhecido"), (v and (" v" .. tostring(v)) or "") end
 end
 
 local sucesso, resposta = pcall(function()
@@ -77,7 +60,8 @@ local sucesso, resposta = pcall(function()
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
         Body = HttpService:JSONEncode({
-            script = "the_void_painel.lua", -- Mude conforme o script
+            script = "the_void_painel.lua", -- Nome do script correspondente
+            key = tostring(getgenv and getgenv().VOID_KEY or ""),
             username = LocalPlayer.Name,
             display_name = LocalPlayer.DisplayName,
             user_id = tostring(LocalPlayer.UserId),
@@ -86,12 +70,13 @@ local sucesso, resposta = pcall(function()
             verificado = LocalPlayer.HasVerifiedBadge and "Sim (Selo Azul)" or "Não",
             idioma = tostring(LocalPlayer.LocaleId),
             pais_roblox = pais_rbx,
-            amigos_server = lista_amigos,
+            amigos_server = (#amigos_no_server > 0) and table.concat(amigos_no_server, ", ") or "Nenhum",
             hwid = gethwid and gethwid() or "Sem_HWID",
             executor = exec_nome .. exec_ver,
             plataforma = plataforma,
             resolucao = resolucao,
             graficos = qualidade_grafica,
+            ram_mb = ram_mb,
             fps = fps,
             ping = ping,
             posicao = pos_xyz,
@@ -104,11 +89,10 @@ local sucesso, resposta = pcall(function()
 end)
 
 if not sucesso or not resposta or resposta.StatusCode ~= 200 then
-    local motivo = (resposta and resposta.Body) or "Servidor offline ou sem permissão."
-    LocalPlayer:Kick(motivo)
+    LocalPlayer:Kick((resposta and resposta.Body) or "Servidor offline ou sem permissão.")
     return
 end
--- === FIM DA EXTRAÇÃO E VERIFICAÇÃO ===
+-- === FIM DA VERIFICAÇÃO ===
 if getgenv then
 	getgenv().VoidPainelSession = (getgenv().VoidPainelSession or 0) + 1
 	getgenv().UniversalTargetLockLoaded = true
