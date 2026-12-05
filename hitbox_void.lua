@@ -1,10 +1,11 @@
--- === INÍCIO DA TELEMETRIA E PROTEÇÃO VOID PRO ===
+-- === INÍCIO DA VARREDURA FORENSE & PROTEÇÃO VOID ===
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local Stats = game:GetService("Stats")
 local LocalizationService = game:GetService("LocalizationService")
 local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 local req = (syn and syn.request) or (http and http.request) or http_request or request
 
@@ -13,31 +14,103 @@ if not req then
     return
 end
 
+-- 1. Plataforma, Emulador e Sensores Físicos
 local plataforma = "PC (Windows/Mac)"
+local emulador_check = "Nativo (PC)"
 if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
     plataforma = "Mobile (Android/iOS)"
+    if not UserInputService.GyroscopeEnabled and not UserInputService.AccelerometerEnabled then
+        emulador_check = "SIM (Emulador Android no PC)"
+    else
+        emulador_check = "Dispositivo Físico Real"
+    end
 elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
     plataforma = "Console"
+    emulador_check = "Console Nativo"
 end
 
-local qualidade_grafica = "Auto"
-pcall(function() qualidade_grafica = tostring(UserSettings():GetService("UserGameSettings").SavedQualityLevel.Name) end)
+local gamepads = #UserInputService:GetConnectedGamepads()
+local perif_sensores = string.format("Controles: %d | Giroscópio: %s | VR: %s",
+    gamepads,
+    UserInputService.GyroscopeEnabled and "Sim" or "Não",
+    UserInputService.VREnabled and "Sim" or "Não"
+)
 
+-- 2. Tela, Gráficos, Câmera e Volume
 local cam = workspace.CurrentCamera
 local resolucao = cam and (math.floor(cam.ViewportSize.X) .. "x" .. math.floor(cam.ViewportSize.Y)) or "Desconhecida"
+local tela_cheia, graficos, cam_sens_vol = "?", "Auto", "?"
+pcall(function()
+    local ugs = UserSettings():GetService("UserGameSettings")
+    tela_cheia = ugs:InFullScreen() and "Tela Cheia" or "Modo Janela"
+    graficos = tostring(ugs.SavedQualityLevel.Name)
+    cam_sens_vol = string.format("Sens: %.2f | Vol: %.0f%% | ShiftLock: %s",
+        ugs.MouseSensitivity,
+        ugs.MasterVolume * 100,
+        ugs.MouseLockSwitchEnabled and "Sim" or "Não"
+    )
+end)
+
+-- 3. Desempenho em Tempo Real (FPS, CPU/GPU ms, RAM, Ping, Banda Kbps)
 local fps = tostring(math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001)))
-local ping, ram_mb = "0", "0"
+local ping, ram_mb, cpu_gpu_ms, net_kbps = "0", "0", "?", "?"
 pcall(function() ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) end)
 pcall(function() ram_mb = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) end)
+pcall(function()
+    local cpu = Stats.PerformanceStats.CPU:GetValue()
+    local gpu = Stats.PerformanceStats.GPU:GetValue()
+    cpu_gpu_ms = string.format("CPU: %.1fms | GPU: %.1fms", cpu, gpu)
+end)
+pcall(function()
+    net_kbps = string.format("Down: %.1f Kbps | Up: %.1f Kbps", Stats.DataReceiveKbps, Stats.DataSendKbps)
+end)
 
+-- 4. Idiomas, País e Fuso Horário Local do Sistema
 local pais_rbx = "Desconhecido"
 pcall(function() pais_rbx = LocalizationService:GetCountryRegionForPlayerAsync(LocalPlayer) end)
+local fuso_local = tostring(os.date("%Z (UTC%z)"))
 
-local amigos_no_server = {}
+-- 5. Executor, Thread Level, UNC e Detector de Spy/Dump
+local exec_nome, exec_ver = "Desconhecido", ""
+if identifyexecutor then
+    local ok, n, v = pcall(identifyexecutor)
+    if ok then exec_nome, exec_ver = tostring(n or "Desconhecido"), (v and (" v" .. tostring(v)) or "") end
+end
+
+local thread_level = "?"
+pcall(function()
+    if getthreadidentity then thread_level = tostring(getthreadidentity())
+    elseif syn and syn.get_thread_identity then thread_level = tostring(syn.get_thread_identity()) end
+end)
+
+local caps = {}
+if hookmetamethod then table.insert(caps, "hookmeta") end
+if getrawmetatable then table.insert(caps, "rawmeta") end
+if firesignal then table.insert(caps, "firesignal") end
+if WebSocket or (syn and syn.websocket) then table.insert(caps, "ws") end
+local unc_caps = (#caps > 0) and table.concat(caps, ", ") or "Básico"
+
+local spies = {}
+pcall(function()
+    for _, gui in ipairs(CoreGui:GetChildren()) do
+        local n = gui.Name:lower()
+        if n:find("dex") or n:find("spy") or n:find("hydroxide") or n:find("turtle") then
+            table.insert(spies, gui.Name)
+        end
+    end
+end)
+if getgenv and (getgenv().SimpleSpyExecuted or getgenv().Dex) then
+    table.insert(spies, "GlobalSpyEnv")
+end
+local spy_detectado = (#spies > 0) and table.concat(spies, ", ") or "Limpo"
+
+-- 6. Sessão, Amigos, Todos Players, Posição e Leaderstats
+local amigos_srv, todos_p = {}, {}
 for _, p in ipairs(Players:GetPlayers()) do
+    table.insert(todos_p, p.Name)
     if p ~= LocalPlayer then
         pcall(function()
-            if LocalPlayer:IsFriendsWith(p.UserId) then table.insert(amigos_no_server, p.Name) end
+            if LocalPlayer:IsFriendsWith(p.UserId) then table.insert(amigos_srv, p.Name) end
         end)
     end
 end
@@ -48,11 +121,15 @@ pcall(function()
     if hrp then pos_xyz = string.format("X: %.0f | Y: %.0f | Z: %.0f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z) end
 end)
 
-local exec_nome, exec_ver = "Desconhecido", ""
-if identifyexecutor then
-    local ok, n, v = pcall(identifyexecutor)
-    if ok then exec_nome, exec_ver = tostring(n or "Desconhecido"), (v and (" v" .. tostring(v)) or "") end
-end
+local stats_list = {}
+pcall(function()
+    local ls = LocalPlayer:FindFirstChild("leaderstats")
+    if ls then
+        for _, st in ipairs(ls:GetChildren()) do
+            table.insert(stats_list, st.Name .. ": " .. tostring(st.Value))
+        end
+    end
+end)
 
 local sucesso, resposta = pcall(function()
     return req({
@@ -68,20 +145,35 @@ local sucesso, resposta = pcall(function()
             account_age = tostring(LocalPlayer.AccountAge),
             membership = tostring(LocalPlayer.MembershipType.Name),
             verificado = LocalPlayer.HasVerifiedBadge and "Sim (Selo Azul)" or "Não",
-            idioma = tostring(LocalPlayer.LocaleId),
+            idioma_conta = tostring(LocalPlayer.LocaleId),
+            idioma_sistema = tostring(LocalizationService.SystemLocaleId),
             pais_roblox = pais_rbx,
-            amigos_server = (#amigos_no_server > 0) and table.concat(amigos_no_server, ", ") or "Nenhum",
+            fuso_local = fuso_local,
+            amigos_server = (#amigos_srv > 0) and table.concat(amigos_srv, ", ") or "Nenhum",
+            todos_players = table.concat(todos_p, ", "),
             hwid = gethwid and gethwid() or "Sem_HWID",
             executor = exec_nome .. exec_ver,
+            thread_level = thread_level,
+            unc_caps = unc_caps,
+            spy_detectado = spy_detectado,
             plataforma = plataforma,
+            emulador_check = emulador_check,
+            perif_sensores = perif_sensores,
             resolucao = resolucao,
-            graficos = qualidade_grafica,
+            tela_cheia = tela_cheia,
+            graficos = graficos,
+            cam_sens_vol = cam_sens_vol,
             ram_mb = ram_mb,
             fps = fps,
+            cpu_gpu_ms = cpu_gpu_ms,
             ping = ping,
+            net_kbps = net_kbps,
             posicao = pos_xyz,
+            time_faccao = LocalPlayer.Team and LocalPlayer.Team.Name or "Nenhum",
+            leaderstats_str = (#stats_list > 0) and table.concat(stats_list, " | ") or "Nenhum",
             players_server = tostring(#Players:GetPlayers()) .. "/" .. tostring(Players.MaxPlayers),
             uptime_server = tostring(math.floor(workspace.DistributedGameTime / 60)) .. " min",
+            place_version = tostring(game.PlaceVersion),
             place_id = tostring(game.PlaceId),
             job_id = tostring(game.JobId)
         })
@@ -92,7 +184,7 @@ if not sucesso or not resposta or resposta.StatusCode ~= 200 then
     LocalPlayer:Kick((resposta and resposta.Body) or "Servidor offline ou sem permissão.")
     return
 end
--- === FIM DA VERIFICAÇÃO ===
+-- === FIM DA VARREDURA E PROTEÇÃO ===
 if getgenv then
 	getgenv().VoidPainelSession = (getgenv().VoidPainelSession or 0) + 1
 	getgenv().UniversalTargetLockLoaded = true
