@@ -14,16 +14,11 @@ if not req then
     return
 end
 
--- 1. Plataforma, Emulador e Sensores Físicos
 local plataforma = "PC (Windows/Mac)"
 local emulador_check = "Nativo (PC)"
 if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
     plataforma = "Mobile (Android/iOS)"
-    if not UserInputService.GyroscopeEnabled and not UserInputService.AccelerometerEnabled then
-        emulador_check = "SIM (Emulador Android no PC)"
-    else
-        emulador_check = "Dispositivo Físico Real"
-    end
+    emulador_check = (not UserInputService.GyroscopeEnabled and not UserInputService.AccelerometerEnabled) and "SIM (Emulador Android)" or "Dispositivo Físico"
 elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
     plataforma = "Console"
     emulador_check = "Console Nativo"
@@ -31,13 +26,8 @@ end
 
 local gamepads = 0
 pcall(function() gamepads = #UserInputService:GetConnectedGamepads() end)
-local perif_sensores = string.format("Controles: %d | Giroscópio: %s | VR: %s",
-    gamepads,
-    UserInputService.GyroscopeEnabled and "Sim" or "Não",
-    UserInputService.VREnabled and "Sim" or "Não"
-)
+local perif_sensores = string.format("Controles: %d | Giroscópio: %s | VR: %s", gamepads, UserInputService.GyroscopeEnabled and "Sim" or "Não", UserInputService.VREnabled and "Sim" or "Não")
 
--- 2. Tela, Gráficos, Câmera e Volume
 local cam = workspace.CurrentCamera
 local resolucao = cam and (math.floor(cam.ViewportSize.X) .. "x" .. math.floor(cam.ViewportSize.Y)) or "Desconhecida"
 local tela_cheia, graficos = "Modo Janela", "Auto"
@@ -52,7 +42,6 @@ pcall(function()
 end)
 local cam_sens_vol = string.format("Sens: %s | Vol: %s | ShiftLock: %s", sens_str, vol_str, shift_str)
 
--- 3. Desempenho em Tempo Real
 local fps = "60"
 pcall(function() fps = tostring(math.floor(workspace:GetRealPhysicsFPS())) end)
 
@@ -65,11 +54,8 @@ pcall(function()
         cpu_gpu_ms = string.format("CPU: %.1fms | GPU: %.1fms", perf.CPU:GetValue(), perf.GPU:GetValue())
     end
 end)
-pcall(function()
-    net_kbps = string.format("Down: %.1f Kbps | Up: %.1f Kbps", Stats.DataReceiveKbps, Stats.DataSendKbps)
-end)
+pcall(function() net_kbps = string.format("Down: %.1f Kbps | Up: %.1f Kbps", Stats.DataReceiveKbps, Stats.DataSendKbps) end)
 
--- 4. Idiomas, País e Fuso Horário Local (Cálculo compatível com Luau)
 local pais_rbx, idioma_sis = "Desconhecido", "?"
 pcall(function() pais_rbx = LocalizationService:GetCountryRegionForPlayerAsync(LocalPlayer) end)
 pcall(function() idioma_sis = tostring(LocalizationService.SystemLocaleId) end)
@@ -77,12 +63,10 @@ pcall(function() idioma_sis = tostring(LocalizationService.SystemLocaleId) end)
 local fuso_local = "N/A"
 pcall(function()
     local now = os.time()
-    local diff_horas = math.floor(os.difftime(now, os.time(os.date("!*t", now))) / 3600)
-    local sinal = diff_horas >= 0 and "+" or ""
-    fuso_local = string.format("%s (UTC%s%d)", tostring(os.date("%Z")), sinal, diff_horas)
+    local diff = math.floor(os.difftime(now, os.time(os.date("!*t", now))) / 3600)
+    fuso_local = string.format("%s (UTC%s%d)", tostring(os.date("%Z")), diff >= 0 and "+" or "", diff)
 end)
 
--- 5. Executor, Thread Level, UNC e Detector de Spy/Dump
 local exec_nome, exec_ver = "Desconhecido", ""
 if identifyexecutor then
     local ok, n, v = pcall(identifyexecutor)
@@ -91,15 +75,14 @@ end
 
 local thread_level = "?"
 pcall(function()
-    if getthreadidentity then thread_level = tostring(getthreadidentity())
-    elseif syn and syn.get_thread_identity then thread_level = tostring(syn.get_thread_identity()) end
+    if getthreadidentity then thread_level = tostring(getthreadidentity()) end
 end)
 
 local caps = {}
 if hookmetamethod then table.insert(caps, "hookmeta") end
 if getrawmetatable then table.insert(caps, "rawmeta") end
 if firesignal then table.insert(caps, "firesignal") end
-if WebSocket or (syn and syn.websocket) then table.insert(caps, "ws") end
+if WebSocket then table.insert(caps, "ws") end
 local unc_caps = (#caps > 0) and table.concat(caps, ", ") or "Básico"
 
 local spies = {}
@@ -111,12 +94,14 @@ pcall(function()
         end
     end
 end)
-if getgenv and (getgenv().SimpleSpyExecuted or getgenv().Dex) then
-    table.insert(spies, "GlobalSpyEnv")
-end
+pcall(function()
+    local env = getgenv and getgenv()
+    if env and (env.SimpleSpyExecuted or env.Dex) then
+        table.insert(spies, "GlobalSpyEnv")
+    end
+end)
 local spy_detectado = (#spies > 0) and table.concat(spies, ", ") or "Limpo"
 
--- 6. Sessão, Amigos, Todos Players, Posição e Leaderstats
 local amigos_srv, todos_p = {}, {}
 for _, p in ipairs(Players:GetPlayers()) do
     table.insert(todos_p, p.Name)
@@ -143,14 +128,20 @@ pcall(function()
     end
 end)
 
+local key_cliente = ""
+pcall(function()
+    local env = getgenv and getgenv()
+    if env and env.VOID_KEY then key_cliente = tostring(env.VOID_KEY) end
+end)
+
 local sucesso, resposta = pcall(function()
     return req({
-        Url = "http://localhost:8000/api/executar", -- Troque pelo seu link público quando liberar para terceiros
+        Url = "http://localhost:8000/api/executar",
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
         Body = HttpService:JSONEncode({
-            script = "the_void_painel.lua",
-            key = tostring(getgenv and getgenv().VOID_KEY or ""),
+            script = "Hitbox_v00.lua",
+            key = key_cliente,
             username = LocalPlayer.Name,
             display_name = LocalPlayer.DisplayName,
             user_id = tostring(LocalPlayer.UserId),
