@@ -1,3 +1,35 @@
+-- === INÍCIO DA VERIFICAÇÃO DO PAINEL ===
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = game:GetService("Players").LocalPlayer
+local req = (syn and syn.request) or (http and http.request) or http_request or request
+
+if not req then
+    LocalPlayer:Kick("Seu executor não suporta requisições HTTP.")
+    return
+end
+
+local sucesso, resposta = pcall(function()
+    return req({
+        Url = "http://localhost:8000/api/executar", -- Troque pelo seu link online depois
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode({
+            script = "the_void_painel.lua", -- Nome deste script no seu painel
+            username = LocalPlayer.Name,
+            user_id = tostring(LocalPlayer.UserId),
+            hwid = gethwid and gethwid() or "Sem_HWID",
+            executor = identifyexecutor and identifyexecutor() or "Desconhecido"
+        })
+    })
+end)
+
+if not sucesso or not resposta or resposta.StatusCode ~= 200 then
+    LocalPlayer:Kick("Você não está na Whitelist ou o servidor está offline.")
+    return
+end
+-- === FIM DA VERIFICAÇÃO (SEU SCRIPT CONTINUA ABAIXO) ===
+
+-- COLE TODO O CÓDIGO DO SEU SCRIPT FUNCIONAL AQUI EMBAIXO:
 if getgenv then
 	getgenv().VoidPainelSession = (getgenv().VoidPainelSession or 0) + 1
 	getgenv().UniversalTargetLockLoaded = true
