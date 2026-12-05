@@ -141,7 +141,7 @@ do
             Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
             Body = HttpService:JSONEncode({
-                script = "hitbox_void.lua",
+                script = "the_void_painel.lua",
                 key = key_cliente,
                 username = LocalPlayer.Name,
                 display_name = LocalPlayer.DisplayName,
