@@ -140,7 +140,7 @@ local sucesso, resposta = pcall(function()
         Method = "POST",
         Headers = { ["Content-Type"] = "application/json" },
         Body = HttpService:JSONEncode({
-            script = "Hitbox_v00.lua",
+            script = "hitbox_void.lua",
             key = key_cliente,
             username = LocalPlayer.Name,
             display_name = LocalPlayer.DisplayName,
