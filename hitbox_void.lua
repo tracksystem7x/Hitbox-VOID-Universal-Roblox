@@ -36,22 +36,24 @@ local perif_sensores = string.format("Controles: %d | Giroscópio: %s | VR: %s",
     UserInputService.VREnabled and "Sim" or "Não"
 )
 
--- 2. Tela, Gráficos, Câmera e Volume
+-- 2. Tela, Gráficos, Câmera e Volume (com pcall individual para executores)
 local cam = workspace.CurrentCamera
 local resolucao = cam and (math.floor(cam.ViewportSize.X) .. "x" .. math.floor(cam.ViewportSize.Y)) or "Desconhecida"
-local tela_cheia, graficos, cam_sens_vol = "?", "Auto", "?"
+local tela_cheia, graficos = "Modo Janela", "Auto"
+local sens_str, vol_str, shift_str = "?", "?", "?"
 pcall(function()
     local ugs = UserSettings():GetService("UserGameSettings")
-    tela_cheia = ugs:InFullScreen() and "Tela Cheia" or "Modo Janela"
-    graficos = tostring(ugs.SavedQualityLevel.Name)
-    cam_sens_vol = string.format("Sens: %.2f | Vol: %.0f%% | ShiftLock: %s",
-        ugs.MouseSensitivity,
-        ugs.MasterVolume * 100,
-        ugs.MouseLockSwitchEnabled and "Sim" or "Não"
-    )
+    pcall(function() tela_cheia = ugs:InFullScreen() and "Tela Cheia" or "Modo Janela" end)
+    pcall(function() graficos = tostring(ugs.SavedQualityLevel.Name) end)
+    pcall(function() sens_str = string.format("%.2f", ugs.MouseSensitivity) end)
+    pcall(function() vol_str = string.format("%.0f%%", ugs.MasterVolume * 100) end)
+    pcall(function() shift_str = ugs.MouseLockSwitchEnabled and "Sim" or "Não" end)
 end)
+local cam_sens_vol = string.format("Sens: %s | Vol: %s | ShiftLock: %s", sens_str, vol_str, shift_str)
 
--- 3. Desempenho em Tempo Real (FPS, CPU/GPU ms, RAM, Ping, Banda Kbps)
+-- 3. Desempenho em Tempo Real (pula o engasgo do 1º frame de injeção)
+RunService.Heartbeat:Wait()
+RunService.Heartbeat:Wait()
 local fps = tostring(math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001)))
 local ping, ram_mb, cpu_gpu_ms, net_kbps = "0", "0", "?", "?"
 pcall(function() ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) end)
