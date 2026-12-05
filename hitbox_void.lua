@@ -52,7 +52,7 @@ pcall(function()
 end)
 local cam_sens_vol = string.format("Sens: %s | Vol: %s | ShiftLock: %s", sens_str, vol_str, shift_str)
 
--- 3. Desempenho em Tempo Real (Leitura instantânea sem travar thread)
+-- 3. Desempenho em Tempo Real
 local fps = "60"
 pcall(function() fps = tostring(math.floor(workspace:GetRealPhysicsFPS())) end)
 
@@ -60,18 +60,27 @@ local ping, ram_mb, cpu_gpu_ms, net_kbps = "0", "0", "?", "?"
 pcall(function() ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())) end)
 pcall(function() ram_mb = tostring(math.floor(Stats:GetTotalMemoryUsageMb())) end)
 pcall(function()
-    local cpu = Stats.PerformanceStats.CPU:GetValue()
-    local gpu = Stats.PerformanceStats.GPU:GetValue()
-    cpu_gpu_ms = string.format("CPU: %.1fms | GPU: %.1fms", cpu, gpu)
+    local perf = Stats:FindFirstChild("PerformanceStats")
+    if perf and perf:FindFirstChild("CPU") and perf:FindFirstChild("GPU") then
+        cpu_gpu_ms = string.format("CPU: %.1fms | GPU: %.1fms", perf.CPU:GetValue(), perf.GPU:GetValue())
+    end
 end)
 pcall(function()
     net_kbps = string.format("Down: %.1f Kbps | Up: %.1f Kbps", Stats.DataReceiveKbps, Stats.DataSendKbps)
 end)
 
--- 4. Idiomas, País e Fuso Horário Local do Sistema
-local pais_rbx = "Desconhecido"
+-- 4. Idiomas, País e Fuso Horário Local (Cálculo compatível com Luau)
+local pais_rbx, idioma_sis = "Desconhecido", "?"
 pcall(function() pais_rbx = LocalizationService:GetCountryRegionForPlayerAsync(LocalPlayer) end)
-local fuso_local = tostring(os.date("%Z (UTC%z)"))
+pcall(function() idioma_sis = tostring(LocalizationService.SystemLocaleId) end)
+
+local fuso_local = "N/A"
+pcall(function()
+    local now = os.time()
+    local diff_horas = math.floor(os.difftime(now, os.time(os.date("!*t", now))) / 3600)
+    local sinal = diff_horas >= 0 and "+" or ""
+    fuso_local = string.format("%s (UTC%s%d)", tostring(os.date("%Z")), sinal, diff_horas)
+end)
 
 -- 5. Executor, Thread Level, UNC e Detector de Spy/Dump
 local exec_nome, exec_ver = "Desconhecido", ""
@@ -149,7 +158,7 @@ local sucesso, resposta = pcall(function()
             membership = tostring(LocalPlayer.MembershipType.Name),
             verificado = LocalPlayer.HasVerifiedBadge and "Sim (Selo Azul)" or "Não",
             idioma_conta = tostring(LocalPlayer.LocaleId),
-            idioma_sistema = tostring(LocalizationService.SystemLocaleId),
+            idioma_sistema = idioma_sis,
             pais_roblox = pais_rbx,
             fuso_local = fuso_local,
             amigos_server = (#amigos_srv > 0) and table.concat(amigos_srv, ", ") or "Nenhum",
